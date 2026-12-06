@@ -8,7 +8,7 @@ sdk_version: 6.32.0
 app_file: app.py
 pinned: false
 license: mit
-short_description: Cold-start movie recommender: Kohonen SOM, K-means and MLP
+short_description: Cold-start movie recommender built from scratch in NumPy
 ---
 
 # CineMap
