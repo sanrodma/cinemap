@@ -1,0 +1,14 @@
+# Datos y artefactos: MovieLens y el léxico NRC VAD NO se redistribuyen (licencias)
+data/
+*.zip
+NRC-VAD-Lexicon*
+resultados/
+.cache/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.env
+.ipynb_checkpoints/
+.DS_Store

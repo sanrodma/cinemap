@@ -1,0 +1,6 @@
+-r requirements.txt
+scikit-learn>=1.4
+scikit-surprise>=1.1.4   # factorización SVD; compila C, requiere compilador (en Windows: Microsoft C++ Build Tools) o conda-forge
+tabulate>=0.9
+# Opcional (red con embeddings). Instalar la versión CPU: https://pytorch.org/get-started/locally/
+torch>=2.2

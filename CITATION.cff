@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "Si usas este software, cítalo como se indica."
+title: "CineMap: recomendador de películas con mapa de Kohonen, K-medias y perceptrón multicapa"
+type: software
+authors:
+  - family-names: "Sánchez Rodríguez"
+    given-names: "Mario A."
+date-released: 2026-12-05
+license: MIT
+repository-code: "https://github.com/sanrodma/cinemap"
