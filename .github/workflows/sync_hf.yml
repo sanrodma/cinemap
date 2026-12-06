@@ -17,8 +17,12 @@ jobs:
           HF_SPACE: ${{ vars.HF_SPACE }}
         run: |
           set -e
+          # El Space no acepta archivos binarios (PDF) en el historial: se envía un commit nuevo, sin historial y sin PDF
           cp huggingface/README_space.md README.md        # el Space necesita su propio README con metadatos
+          rm -f docs/*.pdf README.en.md
           git config user.email "actions@github.com"
           git config user.name "github-actions"
-          git commit -am "README del Space" || true
-          git push --force "https://${HF_USER}:${HF_TOKEN}@huggingface.co/spaces/${HF_USER}/${HF_SPACE}" HEAD:main
+          git checkout --orphan hf-deploy
+          git add -A
+          git commit -q -m "Despliegue desde GitHub"
+          git push --force "https://${HF_USER}:${HF_TOKEN}@huggingface.co/spaces/${HF_USER}/${HF_SPACE}" hf-deploy:main
