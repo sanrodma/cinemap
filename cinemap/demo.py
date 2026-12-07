@@ -41,33 +41,44 @@ PALABRAS_ANIMO = ['happy', 'joyful', 'excited', 'energetic', 'hopeful', 'confide
 # ----------------------------------------------------------------------------------------------
 # Léxico NRC VAD (descarga opcional) y VAD de las películas candidatas
 # ----------------------------------------------------------------------------------------------
+ERROR_LEXICO = ''          # último motivo por el que no se pudo obtener el léxico (se muestra en la interfaz)
+
+
 def asegurar_lexico():
     """Descarga el léxico NRC VAD si no existe. Regresa True si queda disponible; nunca lanza excepciones."""
+    global ERROR_LEXICO
     if os.path.exists(cfg.RUTA_LEXICO):
         return True
-    try:
-        os.makedirs(os.path.dirname(cfg.RUTA_LEXICO), exist_ok=True)
-        zip_local = os.path.join(os.path.dirname(cfg.RUTA_LEXICO), 'NRC-VAD-Lexicon-v2.1.zip')
-        print('Descargando el léxico NRC VAD desde el sitio del NRC...')
-        cm._descargar_archivo(cfg.URL_LEXICO, zip_local)
-        with zipfile.ZipFile(zip_local) as z:
-            nombre = next((n for n in z.namelist() if os.path.basename(n) == 'NRC-VAD-Lexicon-v2.1.txt'), None)
-            if nombre is None:           # respaldo: el primer .txt cuya primera línea tenga las columnas del léxico
-                for n in z.namelist():
-                    if n.endswith('.txt'):
-                        enc = z.read(n)[:200].decode('utf-8', 'ignore').lower()
-                        if 'term' in enc and 'valence' in enc:
-                            nombre = n
-                            break
-            if nombre is None:
-                raise FileNotFoundError('El archivo descargado no contiene el léxico esperado.')
-            with open(cfg.RUTA_LEXICO, 'wb') as f:
-                f.write(z.read(nombre))
-        os.remove(zip_local)
-        return True
-    except Exception as e:                 # sin red, URL cambiada, etc.
-        print(f'Aviso: no se pudo obtener el léxico NRC VAD ({e}). La demo funcionará sin la parte de ánimo.')
-        return False
+    carpeta = os.path.dirname(cfg.RUTA_LEXICO)
+    zip_local = os.path.join(carpeta, 'NRC-VAD-Lexicon-v2.1.zip')
+    urls = [cfg.URL_LEXICO]
+    alterna = cfg.URL_LEXICO.replace('://', '://www.') if '://www.' not in cfg.URL_LEXICO else cfg.URL_LEXICO.replace('://www.', '://')
+    urls.append(alterna)
+    os.makedirs(carpeta, exist_ok=True)
+    for url in urls:
+        try:
+            print(f'Descargando el léxico NRC VAD desde {url} ...')
+            cm._descargar_archivo(url, zip_local)
+            with zipfile.ZipFile(zip_local) as z:
+                nombre = next((n for n in z.namelist() if os.path.basename(n) == 'NRC-VAD-Lexicon-v2.1.txt'), None)
+                if nombre is None:       # respaldo: el primer .txt cuya primera línea tenga las columnas del léxico
+                    for n in z.namelist():
+                        if n.endswith('.txt'):
+                            enc = z.read(n)[:300].decode('utf-8', 'ignore').lower()
+                            if 'term' in enc and 'valence' in enc:
+                                nombre = n
+                                break
+                if nombre is None:
+                    raise FileNotFoundError('el zip no contiene el léxico esperado: ' + ', '.join(z.namelist()[:8]))
+                with open(cfg.RUTA_LEXICO, 'wb') as f:
+                    f.write(z.read(nombre))
+            os.remove(zip_local)
+            ERROR_LEXICO = ''
+            return True
+        except Exception as e:           # sin red, URL cambiada, zip distinto, etc.
+            ERROR_LEXICO = f'{type(e).__name__}: {e}'
+            print(f'Aviso: no se pudo obtener el léxico NRC VAD ({ERROR_LEXICO}).')
+    return False
 
 
 def calcular_vad_demo(df_genoma, modelo):
@@ -105,7 +116,10 @@ def cargar_o_entrenar(forzar=False):
     """Regresa el paquete de la demo (modelo, películas candidatas, zonas, VAD). Usa el caché si existe."""
     if os.path.exists(ARCHIVO_MODELO) and not forzar:
         with open(ARCHIVO_MODELO, 'rb') as f:
-            return pickle.load(f)
+            paquete = pickle.load(f)
+        if paquete['vad'] is None and asegurar_lexico():     # el caché se hizo sin léxico y ahora sí está disponible
+            return cargar_o_entrenar(forzar=True)
+        return paquete
     res = cm.ejecutar()
     modelo = res['modelo']
     zonas, top = zonas_por_genero(modelo['neurona_pel'], res['generos'], cfg.ANCHO_MAPA*cfg.ALTO_MAPA)
@@ -116,6 +130,8 @@ def cargar_o_entrenar(forzar=False):
         try:
             vad = calcular_vad_demo(res['df_genoma'], modelo)
         except Exception as e:
+            global ERROR_LEXICO
+            ERROR_LEXICO = f'VAD computation failed - {type(e).__name__}: {e}'
             print(f'Aviso: no se pudo calcular el VAD de las películas ({e}).')
     titulos = peliculas['title'].tolist()
     paquete = {'modelo': modelo, 'peliculas': peliculas, 'zonas': zonas, 'generos_top': top, 'vad': vad,
@@ -413,7 +429,8 @@ def construir_app():
             peso = gr.Slider(0, 1, value=0.5, step=0.05, label='How much should your mood count when you also gave movies? '
                                                               '(0 = only taste, 1 = only mood)')
         else:
-            gr.Markdown('*The mood option is unavailable: the NRC VAD lexicon could not be downloaded at start-up.*')
+            gr.Markdown('*The mood option is unavailable: the NRC VAD lexicon could not be obtained at start-up '
+                        f'({ERROR_LEXICO or "unknown reason"}).*')
             animos = gr.CheckboxGroup(choices=[], value=[], visible=False)
             peso = gr.Slider(0, 1, value=0.5, visible=False)
         boton = gr.Button('Recommend', variant='primary')
