@@ -45,6 +45,18 @@ beats the system in Top-5**. VAD **does not replace** the genome; as an extra in
 (95% CI: 0.008 to 0.013), it allows describing the emotional tone of the lists, and it represents each movie with 3
 interpretable numbers instead of 1,128. Hit Rate was measured on 300 users (standard error ≈ ±0.028).
 
+## Demo
+
+The demo ([Hugging Face Space](https://huggingface.co/spaces/chicotillox/cinemap) or `python app.py`) has an English interface and offers two ways to ask for recommendations, which can be combined:
+
+- **Taste.** Type a movie title and pick one of the matches that appear as you type; say whether you loved it (5 stars) or liked it (4). Remembering what you did **not** like is hard, so the demo suggests ten well-known movies from different zones of the map and you tick the ones you have seen and did not enjoy (a button shows others). Two different rating levels are enough: the profile is built from ratings relative to your own average.
+- **Mood.** Choose words such as *calm*, *excited* or *lonely*. Each word has valence, arousal and dominance in the NRC VAD lexicon; the average percentile of your words in the lexicon is located, and the app looks for movies whose VAD (computed from the genome tags) sits at that same percentile of the movie distribution. It shows a percentage of match with your mood.
+- **Both.** The score combines the rating estimated by the perceptron and the closeness to your mood; a slider sets the mood weight (0 = taste only, 1 = mood only).
+
+The result includes the Top-5, the **genre map** of the movies as a reference and **your profile on that same map**, with the zones of the recommendations numbered; with mood, also a valence vs. arousal chart.
+
+The Space downloads MovieLens 25M and the NRC VAD lexicon at start-up (neither is redistributed); if the lexicon cannot be downloaded, the demo works without the mood part. Turning mood words into movies is a heuristic that has **not been validated with users**.
+
 ## Comparison with industry methods
 
 `run_industria.py` trains the following methods on the same ratings and evaluates them on the same candidate movies:
@@ -93,7 +105,7 @@ pip install -r requirements-benchmark.txt                 # + industry compariso
 | Resource | How to get it | Redistribution |
 |---|---|---|
 | **MovieLens 25M** (GroupLens) | **Automatic:** the program downloads it from `files.grouplens.org` into `data/ml-25m` the first time (~250 MB) | Not allowed: that is why it is not in the repository |
-| **NRC VAD Lexicon v2.1** (Mohammad, 2025) | **Manual** (only for `run_vad.py`): download it from <https://saifmohammad.com/WebPages/nrc-vad.html> and save `NRC-VAD-Lexicon-v2.1.txt` in `data/` (or set `CINEMAP_LEXICO_VAD`) | Not allowed; non-commercial use (research and education) |
+| **NRC VAD Lexicon v2.1** (Mohammad, 2025) | **`app.py` (demo): automatic** from the NRC site. **`run_vad.py`: manual**, download it from <https://saifmohammad.com/WebPages/nrc-vad.html> and save `NRC-VAD-Lexicon-v2.1.txt` in `data/` (or set `CINEMAP_LEXICO_VAD`) | Not allowed; non-commercial use (research and education) |
 
 If the automatic download fails (for example, `CERTIFICATE_VERIFY_FAILED`), run `pip install certifi` and try again; if it
 persists, download <https://files.grouplens.org/datasets/movielens/ml-25m.zip> with your browser and save it as
@@ -110,7 +122,7 @@ python run_vad.py              # NRC VAD extension (models A, B, B+, A+VAD; 3 se
 python run_industria.py        # comparison with single MLP, SVD and embedding network
 python run_industria.py --omitir torch               # without PyTorch
 python run_industria.py --muestras-mlp 100000        # single MLP with more samples
-python app.py                  # web demo at http://127.0.0.1:7860 (trains the model the first time)
+python app.py                  # web demo at http://127.0.0.1:7860 (trains the model the first time; English interface)
 pytest                         # tests with synthetic data (they do not download MovieLens)
 ```
 

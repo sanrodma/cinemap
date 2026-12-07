@@ -48,6 +48,18 @@ supera al sistema en Top-5**. El VAD **no sustituye** al genoma; como entrada ad
 (IC 95 %: 0.008 a 0.013), permite describir el tono emocional de las listas y representa cada película con 3 números
 interpretables en lugar de 1,128. El Hit Rate se midió con 300 usuarios (error estándar ≈ ±0.028).
 
+## Demo
+
+La demo ([Hugging Face Space](https://huggingface.co/spaces/chicotillox/cinemap) o `python app.py`) tiene la interfaz en inglés y ofrece dos formas de pedir recomendaciones, que se pueden combinar:
+
+- **Gusto.** Escribe el título de una película y elige entre las coincidencias que aparecen mientras escribes; indica si te encantó (5 estrellas) o te gustó (4). Para lo que **no** te gustó, recordar es difícil, así que la demo propone diez películas muy conocidas de zonas distintas del mapa y marcas las que viste y no disfrutaste (hay un botón para ver otras). Basta con dos niveles de calificación distintos: el perfil se calcula con calificaciones relativas a tu propio promedio.
+- **Estado de ánimo.** Elige palabras como *calm*, *excited* o *lonely*. Cada palabra tiene valencia, activación y dominancia en el léxico NRC VAD; se ubica el percentil medio de tus palabras en el léxico y se buscan las películas cuyo VAD (calculado con las etiquetas del genoma) esté en ese mismo percentil de la distribución de películas. Se muestra el porcentaje de coincidencia con tu ánimo.
+- **Ambas.** La puntuación combina la calificación estimada por el perceptrón y la cercanía al ánimo; un control deslizante fija el peso del ánimo (0 = solo gusto, 1 = solo ánimo).
+
+El resultado incluye el Top-5, el **mapa de géneros** de las películas como referencia y **tu perfil sobre ese mismo mapa**, con las zonas de las recomendaciones numeradas; con ánimo, también un gráfico de valencia contra activación.
+
+El Space descarga MovieLens 25M y el léxico NRC VAD al iniciar (ninguno se redistribuye); si el léxico no se puede descargar, la demo funciona sin la parte de ánimo. La conversión de palabras de ánimo a películas es una heurística que **no se ha validado con usuarios**.
+
 ## Comparación con la industria
 
 `run_industria.py` entrena, con las mismas calificaciones y evaluando con las mismas candidatas, los siguientes métodos:
@@ -96,7 +108,7 @@ pip install -r requirements-benchmark.txt                 # + comparación con l
 | Recurso | Cómo se obtiene | Redistribución |
 |---|---|---|
 | **MovieLens 25M** (GroupLens) | **Automática:** el programa lo descarga de `files.grouplens.org` a `data/ml-25m` la primera vez (~250 MB) | No permitida: por eso no está en el repositorio |
-| **NRC VAD Lexicon v2.1** (Mohammad, 2025) | **Manual** (solo para `run_vad.py`): descárgalo de <https://saifmohammad.com/WebPages/nrc-vad.html> y guarda `NRC-VAD-Lexicon-v2.1.txt` en `data/` (o define `CINEMAP_LEXICO_VAD`) | No permitida; uso no comercial (investigación y educación) |
+| **NRC VAD Lexicon v2.1** (Mohammad, 2025) | **`app.py` (demo): automática** desde el sitio del NRC. **`run_vad.py`: manual**, descárgalo de <https://saifmohammad.com/WebPages/nrc-vad.html> y guarda `NRC-VAD-Lexicon-v2.1.txt` en `data/` (o define `CINEMAP_LEXICO_VAD`) | No permitida; uso no comercial (investigación y educación) |
 
 Si la descarga automática falla (por ejemplo, `CERTIFICATE_VERIFY_FAILED`), ejecuta `pip install certifi` y vuelve a intentar; si persiste, baja <https://files.grouplens.org/datasets/movielens/ml-25m.zip> con el navegador y guárdalo como `data/ml-25m.zip` (el programa lo descomprime solo).
 
@@ -111,7 +123,7 @@ python run_vad.py              # extensión NRC VAD (modelos A, B, B+, A+VAD; 3 
 python run_industria.py        # comparación con MLP único, SVD y red con embeddings
 python run_industria.py --omitir torch               # sin PyTorch
 python run_industria.py --muestras-mlp 100000        # MLP único con más muestras
-python app.py                  # demo web en http://127.0.0.1:7860 (entrena el modelo la primera vez)
+python app.py                  # demo web en http://127.0.0.1:7860 (entrena el modelo la primera vez; interfaz en inglés)
 pytest                         # pruebas con datos sintéticos (no descargan MovieLens)
 ```
 

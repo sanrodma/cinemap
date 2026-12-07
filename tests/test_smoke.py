@@ -31,16 +31,60 @@ def test_semilla_reproducible():
     assert np.allclose(a, b)
 
 
-def test_demo_recomienda(res):
-    modelo, peliculas, zonas = demo.cargar_o_entrenar(forzar=True)
-    ids = modelo['ids_pel'][modelo['candidatas']]
-    t = [peliculas.loc[i, 'title'] for i in ids]
-    t2id = {peliculas.loc[i, 'title']: int(i) for i in ids}
-    seg, tabla, fig = demo.recomendar(modelo, peliculas, zonas, t[:3], t[3:6], t2id)
-    assert len(tabla) == config.TOP_K and 1 <= seg <= config.K_SEGMENTOS
-    assert not set(tabla['Película']) & set(t[:6])          # no recomienda lo que ya calificó
+def _lexico_sintetico():
+    """Escribe un léxico NRC VAD falso (valores aleatorios) para probar la parte de ánimo sin descargar nada."""
+    import os
+    palabras = ['happy', 'sad', 'dark', 'funny', 'violent', 'calm', 'angry', 'love', 'war', 'space'] + demo.PALABRAS_ANIMO
+    rng = np.random.RandomState(1)
+    os.makedirs(os.path.dirname(config.RUTA_LEXICO), exist_ok=True)
+    with open(config.RUTA_LEXICO, 'w', encoding='utf8') as f:
+        f.write('term\tvalence\tarousal\tdominance\n')
+        for w in dict.fromkeys(palabras):
+            f.write(w + '\t' + '\t'.join(f'{x:.3f}' for x in rng.uniform(-1, 1, 3)) + '\n')
+
+
+@pytest.fixture(scope='module')
+def paquete(res):
+    _lexico_sintetico()
+    return demo.cargar_o_entrenar(forzar=True)
+
+
+def test_demo_gusto(paquete):
+    t = paquete['titulos']
+    calif = {**{x: 5.0 for x in t[:2]}, **{x: 4.0 for x in t[2:4]}, **{x: 2.0 for x in t[4:6]}}
+    r = demo.recomendar(paquete, calif)
+    assert len(r['tabla']) == config.TOP_K and 1 <= r['segmento'] <= config.K_SEGMENTOS
+    assert not set(r['tabla']['Movie']) & set(calif)          # no recomienda lo que ya calificó
+    assert r['modo'] == 'taste only' and 'Estimated rating' in r['tabla']
+    demo.figura_mapas(paquete, r['perfil'], r['neuronas'])
+    with pytest.raises(ValueError):                           # un solo nivel de calificación no sirve para el perfil
+        demo.recomendar(paquete, {x: 4.0 for x in t[:3]})
+
+
+def test_demo_animo_y_mezcla(paquete):
+    palabras = demo.palabras_disponibles(paquete)
+    assert palabras, 'el léxico sintético debe cubrir las palabras de ánimo'
+    r = demo.recomendar(paquete, {}, palabras[:2])
+    assert r['modo'] == 'mood only' and 'Mood match (%)' in r['tabla'] and len(r['tabla']) == config.TOP_K
+    demo.figura_animo(r['animo'])
+    t = paquete['titulos']
+    mezcla = demo.recomendar(paquete, {t[0]: 5.0, t[1]: 4.0}, palabras[:2], 0.5)
+    assert mezcla['modo'].startswith('taste + mood') and {'Estimated rating', 'Mood match (%)'} <= set(mezcla['tabla'])
     with pytest.raises(ValueError):
-        demo.recomendar(modelo, peliculas, zonas, t[:3], [], t2id)
+        demo.recomendar(paquete, {})
+
+
+def test_demo_busqueda_y_sugerencias(paquete):
+    t = paquete['titulos'][10]
+    assert t in demo.buscar_titulos(paquete, t.split()[0] + ' ' + t.split()[1])
+    assert demo.buscar_titulos(paquete, 'x') == []
+    sug = demo.sugerir_no_gusto(paquete, {t}, np.random.RandomState(0))
+    assert sug and t not in sug and len(set(sug)) == len(sug)
+
+
+def test_demo_construye_interfaz(paquete):
+    pytest.importorskip('gradio')
+    assert demo.construir_app() is not None
 
 
 def test_industria_sklearn_y_surprise(res):

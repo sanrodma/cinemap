@@ -26,6 +26,7 @@ CARPETA_DATOS = Path(_env('DATA_DIR', RAIZ / 'data'))               # aquí se d
 RUTA_DATOS = str(CARPETA_DATOS / 'ml-25m')                          # carpeta con movies.csv, ratings.csv...
 URL_DATOS = _env('URL_DATOS', 'https://files.grouplens.org/datasets/movielens/ml-25m.zip')
 RUTA_LEXICO = str(_env('LEXICO_VAD', CARPETA_DATOS / 'NRC-VAD-Lexicon-v2.1.txt'))   # descarga manual (licencia)
+URL_LEXICO = _env('URL_LEXICO', 'https://www.saifmohammad.com/WebDocs/Lexicons/NRC-VAD-Lexicon-v2.1.zip')  # solo la demo lo descarga
 CARPETA_SALIDA = str(Path(_env('OUT_DIR', RAIZ / 'resultados')))
 CARPETA_MODELO = str(Path(_env('MODEL_DIR', RAIZ / '.cache')))      # modelo entrenado para la demo
 
