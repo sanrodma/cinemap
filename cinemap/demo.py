@@ -17,6 +17,8 @@ VAD se descarga del sitio del NRC (no se redistribuye); si no se puede descargar
 """
 import os
 import pickle
+import ssl
+import urllib.request
 import zipfile
 import numpy as np
 import pandas as pd
@@ -41,6 +43,30 @@ PALABRAS_ANIMO = ['happy', 'joyful', 'excited', 'energetic', 'hopeful', 'confide
 # ----------------------------------------------------------------------------------------------
 # Léxico NRC VAD (descarga opcional) y VAD de las películas candidatas
 # ----------------------------------------------------------------------------------------------
+def _descargar_como_navegador(url, destino):
+    """Descarga `url` enviando un User-Agent de navegador: el sitio del NRC responde 406 al de Python (urllib)."""
+    try:
+        import certifi
+        contexto = ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        contexto = ssl.create_default_context()
+    peticion = urllib.request.Request(url, headers={
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
+                      'Chrome/124.0 Safari/537.36',
+        'Accept': 'application/zip,application/octet-stream,*/*'})
+    try:
+        with urllib.request.urlopen(peticion, context=contexto, timeout=60) as resp, open(destino, 'wb') as f:
+            while True:
+                bloque = resp.read(1 << 20)
+                if not bloque:
+                    break
+                f.write(bloque)
+    except Exception:
+        if os.path.exists(destino):
+            os.remove(destino)
+        raise
+
+
 ERROR_LEXICO = ''          # último motivo por el que no se pudo obtener el léxico (se muestra en la interfaz)
 
 
@@ -55,10 +81,11 @@ def asegurar_lexico():
     alterna = cfg.URL_LEXICO.replace('://', '://www.') if '://www.' not in cfg.URL_LEXICO else cfg.URL_LEXICO.replace('://www.', '://')
     urls.append(alterna)
     os.makedirs(carpeta, exist_ok=True)
+    errores = []
     for url in urls:
         try:
             print(f'Descargando el léxico NRC VAD desde {url} ...')
-            cm._descargar_archivo(url, zip_local)
+            _descargar_como_navegador(url, zip_local)
             with zipfile.ZipFile(zip_local) as z:
                 nombre = next((n for n in z.namelist() if os.path.basename(n) == 'NRC-VAD-Lexicon-v2.1.txt'), None)
                 if nombre is None:       # respaldo: el primer .txt cuya primera línea tenga las columnas del léxico
@@ -76,8 +103,9 @@ def asegurar_lexico():
             ERROR_LEXICO = ''
             return True
         except Exception as e:           # sin red, URL cambiada, zip distinto, etc.
-            ERROR_LEXICO = f'{type(e).__name__}: {e}'
-            print(f'Aviso: no se pudo obtener el léxico NRC VAD ({ERROR_LEXICO}).')
+            errores.append(f'{url} -> {type(e).__name__}: {e}')
+            ERROR_LEXICO = ' | '.join(errores)
+            print(f'Aviso: no se pudo obtener el léxico NRC VAD ({errores[-1]}).')
     return False
 
 
