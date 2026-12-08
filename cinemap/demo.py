@@ -33,6 +33,9 @@ from . import nucleo as cm
 
 ARCHIVO_MODELO = os.path.join(cfg.CARPETA_MODELO, 'modelo_demo_v2.pkl')
 CALIF_AMO, CALIF_GUSTO, CALIF_NO_GUSTO = 5.0, 4.0, 2.0
+MIN_CALIFICADAS = 2      # mínimo técnico: con una sola película (o un solo nivel) todas las calificaciones centradas valen 0
+RECOMENDADAS = 5         # sugerido en la interfaz: con más películas el perfil tiene más zonas con información
+MAX_CALIFICADAS = 30     # tope de la interfaz (películas que gustaron + que no gustaron)
 PALABRAS_ANIMO = ['happy', 'joyful', 'excited', 'energetic', 'hopeful', 'confident', 'calm', 'relaxed', 'content',
                   'romantic', 'nostalgic', 'curious', 'playful', 'bored', 'tired', 'lonely', 'sad', 'melancholy',
                   'anxious', 'tense', 'afraid', 'angry', 'stressed', 'overwhelmed']
@@ -173,7 +176,7 @@ def cargar_o_entrenar(forzar=False):
 # ----------------------------------------------------------------------------------------------
 # Búsqueda de títulos y sugerencias
 # ----------------------------------------------------------------------------------------------
-def buscar_titulos(paquete, texto, maximo=8):
+def buscar_titulos(paquete, texto, maximo=50):
     """Títulos que contienen todas las palabras escritas (sin importar el orden). Los más votados primero."""
     palabras = [p for p in ''.join(c if c.isalnum() or c.isspace() else ' ' for c in texto.lower()).split() if p]
     if not texto or len(texto.strip()) < 2 or not palabras:
@@ -242,6 +245,60 @@ def palabras_disponibles(paquete):
     return [w for w in PALABRAS_ANIMO if paquete['vad'] is not None and w in paquete['vad']['palabras']]
 
 
+def evaluar_gusto(picks, no_gusto):
+    """
+    Revisa si las películas dadas bastan para calcular el perfil de gusto.
+    picks = {título: estrellas} (amó/gustó); no_gusto = lista de títulos que no gustaron.
+    Regresa {'estado': 'vacio' | 'incompleto' | 'listo', 'n', 'mensaje', 'aviso_no_gusto'}.
+    """
+    calif = dict(picks)
+    calif.update({t: CALIF_NO_GUSTO for t in no_gusto if t not in picks})
+    n, niveles_picks = len(calif), set(picks.values())
+    if not picks:
+        aviso = 'Optional. Add the movies you liked first.'
+    elif len(niveles_picks) >= 2:
+        aviso = ('Optional: you already have two rating levels. Movies you did not like add extra information: '
+                 'they push down the zones of the map those movies belong to.')
+    elif no_gusto:
+        aviso = 'Done: the movies you ticked give your picks the second rating level the profile needs.'
+    else:
+        aviso = ('**Required in your case:** all your picks have the same rating, so tick at least one movie '
+                 'you did not like below (or change some picks to the other level).')
+    if n == 0:
+        return {'estado': 'vacio', 'n': 0, 'mensaje': '', 'aviso_no_gusto': aviso}
+    if n < MIN_CALIFICADAS:
+        return {'estado': 'incompleto', 'n': n, 'aviso_no_gusto': aviso,
+                'mensaje': f'Add at least {MIN_CALIFICADAS} movies in total (you have {n}).'}
+    if len(set(calif.values())) < 2:
+        nivel = 'Loved it' if CALIF_AMO in niveles_picks else 'Liked it'
+        return {'estado': 'incompleto', 'n': n, 'aviso_no_gusto': aviso,
+                'mensaje': (f'All your picks are "{nivel}". The profile is built from how much you liked each movie '
+                            'compared with your own average, so it needs two different levels: rate some picks '
+                            '"Loved it" and others "Liked it", or tick a movie you did not like.')}
+    consejo = '' if n >= RECOMENDADAS else f' Tip: {RECOMENDADAS} or more movies give the model more to work with.'
+    return {'estado': 'listo', 'n': n, 'aviso_no_gusto': aviso, 'mensaje': f'Taste profile ready ({n} movies).' + consejo}
+
+
+def estado_interfaz(picks, no_gusto, animos, hay_animo):
+    """Decide si se puede recomendar y qué decirle al usuario. Regresa {'puede', 'ambos', 'mensaje', 'aviso_no_gusto'}."""
+    g = evaluar_gusto(picks, no_gusto)
+    tiene_animo = hay_animo and len(animos) > 0
+    base = {'aviso_no_gusto': g['aviso_no_gusto'], 'ambos': False, 'puede': False}
+    if g['estado'] == 'incompleto':
+        salida = ' Or clear your picks to use your mood only.' if tiene_animo else ''
+        return {**base, 'mensaje': 'Your taste section is incomplete: ' + g['mensaje'] + salida}
+    if g['estado'] == 'listo' and tiene_animo:
+        return {**base, 'puede': True, 'ambos': True,
+                'mensaje': g['mensaje'] + ' You are using mood and taste: set the slider above.'}
+    if g['estado'] == 'listo':
+        return {**base, 'puede': True, 'mensaje': g['mensaje'] + ' Using taste only.' +
+                (' Choose mood words to use both.' if hay_animo else '')}
+    if tiene_animo:
+        return {**base, 'puede': True, 'mensaje': 'Using mood only. Add movies in the taste section to personalize it (optional).'}
+    return {**base, 'mensaje': ('Choose how you feel today to get recommendations.' if hay_animo
+                                else 'Add movies you liked to get recommendations.')}
+
+
 def recomendar(paquete, calif_titulos, animos=None, peso_animo=0.5, top=cfg.TOP_K):
     """
     calif_titulos = {título: estrellas}; animos = lista de palabras de ánimo; peso_animo en [0, 1].
@@ -250,14 +307,19 @@ def recomendar(paquete, calif_titulos, animos=None, peso_animo=0.5, top=cfg.TOP_
     """
     modelo, peliculas, t2id = paquete['modelo'], paquete['peliculas'], paquete['titulo_a_id']
     animos = [w for w in (animos or []) if paquete['vad'] is not None and w in paquete['vad']['palabras']]
-    usar_gusto = len(set(calif_titulos.values())) >= 2          # el perfil se calcula con calificaciones relativas al promedio
+    desconocidas = [t for t in calif_titulos if t not in t2id]
+    if desconocidas:
+        raise ValueError(f'Unknown movie title: {desconocidas[0]}. Pick titles from the list of matches.')
+    if len(calif_titulos) > MAX_CALIFICADAS:
+        raise ValueError(f'Please use at most {MAX_CALIFICADAS} movies in total.')
+    g = evaluar_gusto({t: r for t, r in calif_titulos.items() if r != CALIF_NO_GUSTO},
+                      [t for t, r in calif_titulos.items() if r == CALIF_NO_GUSTO])
+    if g['estado'] == 'incompleto':
+        raise ValueError(g['mensaje'])
+    usar_gusto = g['estado'] == 'listo'
     usar_animo = len(animos) > 0
-    if calif_titulos and not usar_gusto and not usar_animo:
-        raise ValueError('Your taste profile is built from how much you liked things relative to your own average, '
-                         'so I need two different levels: mark some picks as "Loved it" and others as "Liked it", '
-                         'or tick a movie you did not like.')
     if not usar_gusto and not usar_animo:
-        raise ValueError('Pick at least one movie you liked (and a second rating level), or choose how you feel today.')
+        raise ValueError('Choose how you feel today or add movies you liked.')
 
     ids_pel = modelo['ids_pel']
     vistas = np.searchsorted(ids_pel, [t2id[t] for t in calif_titulos]) if calif_titulos else np.array([], dtype=int)
@@ -378,38 +440,59 @@ def construir_app():
     hay_animo = paquete['vad'] is not None and len(palabras_disponibles(paquete)) > 0
     rng = np.random.RandomState(cfg.SEMILLA)
     NIVELES = {'Loved it (5 stars)': CALIF_AMO, 'Liked it (4 stars)': CALIF_GUSTO}
+    VACIO = pd.DataFrame({'Matching movies': []})
 
     def opciones_picks(picks):
         etiqueta = {CALIF_AMO: 'Loved it', CALIF_GUSTO: 'Liked it'}
         return [(f'{t}  ·  {etiqueta[r]}', t) for t, r in picks.items()]
 
-    def opciones_no_gusto(sugeridas, elegidas):
-        return list(dict.fromkeys(list(elegidas) + list(sugeridas)))
-
     def al_escribir(texto):
-        return gr.update(choices=buscar_titulos(paquete, texto), value=None)
+        res = buscar_titulos(paquete, texto)
+        if len(texto.strip()) < 2:
+            return VACIO, 'Type at least 2 letters.'
+        if not res:
+            return VACIO, 'No matches.'
+        return (pd.DataFrame({'Matching movies': res}),
+                (f'{len(res)}{"+" if len(res) == 50 else ""} match' + ('es' if len(res) != 1 else '') +
+                 '. Scroll the list and click a title to add it.'))
 
-    def agregar(titulo, nivel, picks, no_gusto):
-        if not titulo:
-            return picks, gr.update(), gr.update(), gr.update(), no_gusto, gr.update()
+    def agregar(evento: gr.SelectData, nivel, picks, no_gusto):
+        titulo = evento.value
+        if titulo not in paquete['titulo_a_id']:
+            return picks, gr.update(), gr.update(), no_gusto, gr.update(), gr.update(), gr.update()
+        nuevo_total = len(set(picks) | set(no_gusto) | {titulo})
+        if nuevo_total > MAX_CALIFICADAS:
+            gr.Warning(f'You can use at most {MAX_CALIFICADAS} movies in total. Remove one to add another.')
+            return picks, gr.update(), gr.update(), no_gusto, gr.update(), gr.update(), gr.update()
         picks = dict(picks); picks[titulo] = NIVELES[nivel]
         no_gusto = [t for t in no_gusto if t != titulo]
-        return (picks, gr.update(choices=opciones_picks(picks), value=list(picks)), '',
-                gr.update(choices=[], value=None), no_gusto, gr.update(value=no_gusto))
+        return (picks, gr.update(choices=opciones_picks(picks), value=list(picks)), gr.update(value=''),
+                no_gusto, gr.update(value=no_gusto), VACIO, 'Added. Search for another movie.')
 
     def quitar(marcados, picks):
         picks = {t: r for t, r in picks.items() if t in marcados}
         return picks, gr.update(choices=opciones_picks(picks), value=list(picks))
 
-    def cambiar_no_gusto(elegidas):
-        return list(elegidas)
+    def limpiar():
+        return ({}, [], gr.update(choices=[], value=[]), gr.update(value=[]), VACIO, '', '')
+
+    def cambiar_no_gusto(elegidas, picks):
+        lista = [t for t in elegidas if t not in picks]
+        if len(set(picks) | set(lista)) > MAX_CALIFICADAS:
+            gr.Warning(f'You can use at most {MAX_CALIFICADAS} movies in total.')
+            lista = lista[:max(0, MAX_CALIFICADAS - len(picks))]
+        return lista, gr.update(value=lista)
 
     def otras_sugerencias(picks, elegidas):
         nuevas = sugerir_no_gusto(paquete, set(picks) | set(elegidas), rng)
-        return gr.update(choices=opciones_no_gusto(nuevas, elegidas), value=list(elegidas))
+        return gr.update(choices=list(dict.fromkeys(list(elegidas) + nuevas)), value=list(elegidas))
 
-    def sugerencias_iniciales():
-        return sugerir_no_gusto(paquete, set(), rng)
+    def refrescar(picks, no_gusto, animos):
+        e = estado_interfaz(picks, no_gusto, animos if hay_animo else [], hay_animo)
+        icono = '✅' if e['puede'] else '⚠️'
+        extra = ('' if e['ambos'] else '\n\n*The slider above turns on when you use both your mood and a complete taste profile.*')
+        return (f'{icono} {e["mensaje"]}{extra}', e['aviso_no_gusto'],
+                gr.update(interactive=e['puede']), gr.update(interactive=e['ambos']))
 
     def accion(picks, no_gusto, animos, peso):
         calif = dict(picks)
@@ -419,9 +502,6 @@ def construir_app():
         except ValueError as e:
             raise gr.Error(str(e))
         lineas = [f'**Mode:** {r["modo"]}']
-        if calif and r['segmento'] is None:
-            lineas.append('*Your movie picks were not used: the taste profile needs two different rating levels '
-                          '(for example, some "Loved it" and some "Liked it", or a movie you did not like).*')
         if r['segmento'] is not None:
             lineas.append(f'**Taste segment:** {r["segmento"]} of {paquete["modelo"]["k"]}')
         if r['animo'] is not None:
@@ -430,49 +510,76 @@ def construir_app():
                           f'valence {v:+.1f}, arousal {a:+.1f}, dominance {d:+.1f} (standardized)')
         fig_m = figura_mapas(paquete, r['perfil'], r['neuronas'])
         fig_a = figura_animo(r['animo']) if r['animo'] is not None else None
-        return ('\n\n'.join(lineas), r['tabla'], fig_m, gr.update(value=fig_a, visible=fig_a is not None))
+        return ('\n\n'.join(lineas), gr.update(value=r['tabla'], visible=True), gr.update(value=fig_m, visible=True),
+                gr.update(value=fig_a, visible=fig_a is not None))
 
     with gr.Blocks(title='CineMap') as app:
         gr.Markdown('# CineMap: movie recommender with classic neural networks\n'
                     'Kohonen map + K-means + multilayer perceptron, written in NumPy, on MovieLens 25M. '
-                    'Tell it what you like, how you feel today, or both, and get five recommendations.')
+                    + ('Tell it how you feel today and, optionally, which movies you like, and get five recommendations.'
+                       if hay_animo else 'Tell it which movies you like and get five recommendations.'))
         picks = gr.State({})
         no_gusto = gr.State([])
-        gr.Markdown('### 1. Your taste')
-        with gr.Row():
-            with gr.Column():
-                buscador = gr.Textbox(label='Type a movie title', placeholder='e.g. matrix, toy story, godfather...')
-                coincidencias = gr.Dropdown(choices=[], value=None, allow_custom_value=True, label='Matches: pick one to add it')
-                nivel = gr.Radio(list(NIVELES), value='Loved it (5 stars)', label='How much did you like it?')
-            with gr.Column():
-                lista = gr.CheckboxGroup(choices=[], value=[], label='Your picks (untick to remove)')
-        gr.Markdown('**Optional: anything you did not like?** It is easier to recognize than to remember, so here are some '
-                    'well-known movies. Tick the ones you have seen and did not enjoy.')
-        sug_ini = sugerencias_iniciales()
-        sugeridas = gr.CheckboxGroup(choices=sug_ini, value=[], label='Seen it and did not like it')
-        otras = gr.Button('Show other suggestions', size='sm')
-        gr.Markdown('### 2. Your mood (optional)')
         if hay_animo:
-            animos = gr.CheckboxGroup(choices=palabras_disponibles(paquete), value=[], label='How do you feel today?')
-            peso = gr.Slider(0, 1, value=0.5, step=0.05, label='How much should your mood count when you also gave movies? '
-                                                              '(0 = only taste, 1 = only mood)')
+            gr.Markdown('### 1. How do you feel today?\n'
+                        'Pick one or more words. Each word has valence, arousal and dominance scores in the NRC VAD lexicon, '
+                        'and the app looks for movies with a similar emotional tone.')
+            animos = gr.CheckboxGroup(choices=palabras_disponibles(paquete), value=[], label='Mood words')
         else:
             gr.Markdown('*The mood option is unavailable: the NRC VAD lexicon could not be obtained at start-up '
-                        f'({ERROR_LEXICO or "unknown reason"}).*')
+                        f'({ERROR_LEXICO or "unknown reason"}). You can still get recommendations from your taste.*')
             animos = gr.CheckboxGroup(choices=[], value=[], visible=False)
-            peso = gr.Slider(0, 1, value=0.5, visible=False)
-        boton = gr.Button('Recommend', variant='primary')
+        gr.Markdown(f'### {"2" if hay_animo else "1"}. Your taste' + (' (optional)' if hay_animo else '') + '\n'
+                    f'Add movies you liked to personalize the ranking. **Requirements:** at least {MIN_CALIFICADAS} movies '
+                    f'in total with **two different ratings** (rate some "Loved it" and others "Liked it", or also tick '
+                    f'movies you did not like in step C); {RECOMENDADAS} or more are recommended; at most {MAX_CALIFICADAS}.')
+        with gr.Row():
+            with gr.Column():
+                gr.Markdown('**A. Search and add**')
+                nivel = gr.Radio(list(NIVELES), value='Loved it (5 stars)',
+                                 label='Rating for the next movie you add')
+                buscador = gr.Textbox(label='Type a movie title', placeholder='e.g. matrix, toy story, godfather...')
+                info_busqueda = gr.Markdown('Type at least 2 letters.')
+                coincidencias = gr.Dataframe(value=VACIO, headers=['Matching movies'], interactive=False,
+                                             max_height=230, wrap=True, label='Matches: scroll and click a title to add it')
+            with gr.Column():
+                gr.Markdown('**B. Your picks** (to change a rating, add the movie again with the other level)')
+                lista = gr.CheckboxGroup(choices=[], value=[], label='Your picks (untick to remove)')
+                limpiar_btn = gr.Button('Clear my picks', size='sm')
+        gr.Markdown('**C. Anything you did not like?**')
+        aviso_no_gusto = gr.Markdown('Optional. Add the movies you liked first.')
+        gr.Markdown('It is easier to recognize than to remember, so here are some well-known movies. '
+                    'Tick the ones you have seen and did not enjoy.')
+        sugeridas = gr.CheckboxGroup(choices=sugerir_no_gusto(paquete, set(), rng), value=[],
+                                     label='Seen it and did not like it')
+        otras = gr.Button('Show other suggestions', size='sm')
+        gr.Markdown('### Mix of mood and taste')
+        gr.Markdown('Every movie gets two scores: how well it fits **your taste** (the rating the perceptron estimates) and '
+                    'how close its emotional tone is to **your mood**. The slider sets how much each score counts in the '
+                    'final ranking. It turns on only when you have chosen mood words **and** completed your taste profile.')
+        peso = gr.Slider(0, 1, value=0.5, step=0.05, interactive=False, show_label=False, elem_id='peso-slider')
+        gr.HTML('<style>#peso-slider .min_value, #peso-slider .max_value {visibility: hidden}</style>'
+                '<div style="display:flex;justify-content:space-between;font-size:0.9em;opacity:0.85">'
+                '<span>◀ Use only taste</span><span>Use taste and mood</span><span>Use only mood ▶</span></div>')
+        estado = gr.Markdown('⚠️ ' + ('Choose how you feel today to get recommendations.' if hay_animo
+                                      else 'Add movies you liked to get recommendations.'))
+        boton = gr.Button('Recommend', variant='primary', interactive=False)
         resumen = gr.Markdown()
-        tabla = gr.Dataframe(label='Top-5 recommended', interactive=False, wrap=True)
-        mapas = gr.Plot(label='Where your profile falls on the movie map', show_label=False)
+        tabla = gr.Dataframe(label='Top-5 recommended', interactive=False, wrap=True, visible=False)
+        mapas = gr.Plot(label='Where your profile falls on the movie map', show_label=False, visible=False)
         fig_animo = gr.Plot(label='Mood', show_label=False, visible=False)
 
-        buscador.input(al_escribir, buscador, coincidencias)
-        coincidencias.input(agregar, [coincidencias, nivel, picks, no_gusto],
-                            [picks, lista, buscador, coincidencias, no_gusto, sugeridas])
-        lista.input(quitar, [lista, picks], [picks, lista])
-        sugeridas.input(cambiar_no_gusto, sugeridas, no_gusto)
+        revisar = dict(fn=refrescar, inputs=[picks, no_gusto, animos], outputs=[estado, aviso_no_gusto, boton, peso],
+                       show_progress='hidden')
+        buscador.input(al_escribir, buscador, [coincidencias, info_busqueda], show_progress='hidden',
+                       trigger_mode='always_last')
+        coincidencias.select(agregar, [nivel, picks, no_gusto],
+                             [picks, lista, buscador, no_gusto, sugeridas, coincidencias, info_busqueda]).then(**revisar)
+        lista.input(quitar, [lista, picks], [picks, lista]).then(**revisar)
+        sugeridas.input(cambiar_no_gusto, [sugeridas, picks], [no_gusto, sugeridas]).then(**revisar)
         otras.click(otras_sugerencias, [picks, no_gusto], sugeridas)
+        limpiar_btn.click(limpiar, None, [picks, no_gusto, lista, sugeridas, coincidencias, buscador, info_busqueda]).then(**revisar)
+        animos.input(**revisar)
         boton.click(accion, [picks, no_gusto, animos, peso], [resumen, tabla, mapas, fig_animo])
         gr.Markdown('Academic project (ITESO, Master\'s in Data Science). The goal is not to beat industrial systems, '
                     'but to show what each classic method contributes; see the report and the comparison in the '
