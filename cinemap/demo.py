@@ -31,7 +31,7 @@ from matplotlib.patches import Patch
 from . import config as cfg
 from . import nucleo as cm
 
-ARCHIVO_MODELO = os.path.join(cfg.CARPETA_MODELO, 'modelo_demo_v2.pkl')
+ARCHIVO_MODELO = os.path.join(cfg.CARPETA_MODELO, 'modelo_demo_v3.pkl')
 CALIF_AMO, CALIF_GUSTO, CALIF_NO_GUSTO = 5.0, 4.0, 2.0
 MIN_CALIFICADAS = 2      # mínimo técnico: con una sola película (o un solo nivel) todas las calificaciones centradas valen 0
 RECOMENDADAS = 5         # sugerido en la interfaz: con más películas el perfil tiene más zonas con información
@@ -151,7 +151,7 @@ def cargar_o_entrenar(forzar=False):
         if paquete['vad'] is None and asegurar_lexico():     # el caché se hizo sin léxico y ahora sí está disponible
             return cargar_o_entrenar(forzar=True)
         return paquete
-    res = cm.ejecutar()
+    res = cm.ejecutar(rapido=True)
     modelo = res['modelo']
     zonas, top = zonas_por_genero(modelo['neurona_pel'], res['generos'], cfg.ANCHO_MAPA*cfg.ALTO_MAPA)
     ids_cand = modelo['ids_pel'][modelo['candidatas']]
@@ -363,7 +363,7 @@ def recomendar(paquete, calif_titulos, animos=None, peso_animo=0.5, top=cfg.TOP_
     if usar_gusto:
         tabla['Estimated rating'] = np.round(est[orden], 2)
     if usar_animo:
-        tabla['Mood match (%)'] = np.round([100*float(np.mean(dist[validos] > dist[i])) for i in orden], 0).astype(int)
+        tabla['Mood-match percentile'] = np.round([100*float(np.mean(dist[validos] > dist[i])) for i in orden], 0).astype(int)
     tabla['Map zone (dominant genre)'] = [paquete['zonas'][n] for n in neuronas]
     if animo:
         animo['z_rec'] = animo['z_todo'][filas[orden]]
@@ -587,5 +587,7 @@ def construir_app():
                     'Data: MovieLens 25M, GroupLens (Harper & Konstan, 2015). '
                     'Mood: NRC VAD Lexicon v2.1 (Mohammad, 2025), National Research Council Canada, free for non-commercial '
                     'research and education and downloaded at start-up from [its home page](https://saifmohammad.com/WebPages/nrc-vad.html); '
-                    'it is not redistributed. The mood-to-movie mapping is a heuristic that has not been validated with users.')
+                    'it is not redistributed. The mood-to-movie mapping is a heuristic that has not been validated with users. '
+                    '"Mood-match percentile" is a ranking percentile: the share of the candidate movies whose emotional tone is farther '
+                    'from your target than this movie. It is not a probability that you will like it.')
     return app

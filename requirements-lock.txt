@@ -1,0 +1,12 @@
+# Versiones con las que se probó el código (pytest con datos sintéticos) en Python 3.12.
+# Reproducibilidad: pip install -r requirements-lock.txt   (los mínimos de requirements*.txt siguen siendo válidos)
+# No incluye torch ni scikit-surprise (opcionales; instálalos según tu plataforma: ver requirements-benchmark.txt).
+numpy==2.5.3
+pandas==3.0.5
+scipy==1.18.1
+matplotlib==3.11.2
+certifi==2026.10.18
+gradio==6.32.0
+scikit-learn==1.9.1
+tabulate==0.10.0
+pytest==9.1.1

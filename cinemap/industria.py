@@ -163,16 +163,26 @@ class RedEmbeddingsTorch:
 # ----------------------------------------------------------------------------
 # Comparación
 # ----------------------------------------------------------------------------
-def comparar(res, incluir=('sklearn', 'surprise', 'torch'), muestras_mlp=None, guardar=True):
+def comparar(res, incluir=('sklearn', 'surprise', 'torch'), muestras_mlp=None, guardar=True, igualar_datos=None):
     """
     res: diccionario que regresa nucleo.ejecutar(). Entrena cada método y evalúa con el mismo protocolo.
     Regresa un DataFrame con RMSE, Hit Rate@5, Precisión@5 y tiempos.
+
+    igualar_datos=N: COMPARACIÓN CONTROLADA. Los tres métodos externos se entrenan con las mismas N
+    calificaciones (una submuestra común de entrenamiento; por defecto N = N_MUESTRAS_PMC, las que ve el
+    perceptrón de CineMap). Sin ello, SVD y la red de PyTorch ven todas las calificaciones de entrenamiento
+    (~40 veces más que CineMap) y la comparación NO es de igual a igual. Nota: aun así CineMap construye
+    el perfil del usuario con todas sus calificaciones de entrenamiento; solo su red usa N pares.
     """
     modelo, train, test, prueba = res['modelo'], res['train'], res['test'], res['prueba']
     genoma = res['df_genoma'].to_numpy(dtype=np.float32)
     n_usr = res['n_usr']
     real = prueba['rating'].to_numpy()
     muestras_mlp = muestras_mlp or cfg.N_MUESTRAS_PMC
+    train_ext = train
+    if igualar_datos:
+        train_ext = train.sample(n=min(int(igualar_datos), len(train)), random_state=cfg.SEMILLA).reset_index(drop=True)
+        print(f'Comparación controlada: los métodos externos se entrenan con {len(train_ext)} calificaciones (las mismas para todos).')
 
     cand = []
     if 'sklearn' in incluir:
@@ -180,13 +190,16 @@ def comparar(res, incluir=('sklearn', 'surprise', 'torch'), muestras_mlp=None, g
     if 'surprise' in incluir:
         cand.append(SVDSurprise(cfg.SEMILLA))
     if 'torch' in incluir:
-        cand.append(RedEmbeddingsTorch(cfg.SEMILLA))
+        cand.append(RedEmbeddingsTorch(cfg.SEMILLA, dim=cfg.DIM_EMBEDDING))
 
     filas, puntuadores = [], {}
     for c in cand:
         try:
             t0 = time.time()
-            c.ajustar(train, n_usr)
+            if isinstance(c, RedEmbeddingsTorch):      # el tamaño de la tabla de embeddings es el del catálogo, no el máximo visto
+                c.ajustar(train_ext, n_usr, n_pel=modelo['n_peliculas'])
+            else:
+                c.ajustar(train_ext, n_usr)
             t_fit = time.time()-t0
         except ImportError as e:
             print(f'[omitido] {c.nombre}: falta la biblioteca ({e}). Ver requirements-benchmark.txt')
@@ -200,8 +213,8 @@ def comparar(res, incluir=('sklearn', 'surprise', 'torch'), muestras_mlp=None, g
         puntuadores[c.nombre] = (lambda u, cand_, c=c: c.predecir(np.full(len(cand_), u), cand_))
 
     # Top-5 con las mismas candidatas para todos
-    rng = np.random.RandomState(cfg.SEMILLA)
-    topk, _ = cm.evaluar_topk(modelo, train, test, rng, extra=puntuadores)
+    tablas_topk, _ = cm.evaluar_todos_los_modos(modelo, train, test, semilla=cfg.SEMILLA, extra=puntuadores)
+    topk = tablas_topk['muestra'].to_dict('index')
 
     t = res['tiempos']
     t_cine = t.get('som', 0)+t.get('kmedias', 0)+t.get('perceptron', 0)
@@ -229,14 +242,25 @@ def comparar(res, incluir=('sklearn', 'surprise', 'torch'), muestras_mlp=None, g
             f[f'Precisión@{cfg.TOP_K}'] = topk[clave_top][f'Precision@{cfg.TOP_K}']
         filas.append(f)
     tabla = pd.DataFrame(filas)
+    # métricas con candidatas realistas (operativo) y catálogo completo, además del protocolo original ('muestra')
+    claves_ext = {'CineMap (Kohonen + K-medias + perceptrón)': 'Perceptrón (CineMap)'}
+    for modo in ('operativo', 'catalogo'):
+        t = tablas_topk[modo]
+        for met in (f'NDCG@{cfg.TOP_K}', f'Recall@{cfg.TOP_K}', f'HitRate@{cfg.TOP_K}'):
+            tabla[f'{met} [{modo}]'] = [t[met].get(claves_ext.get(m, m), np.nan) if met in t else np.nan
+                                        for m in tabla['Método']]
+    tabla['Entrenamiento con N calificaciones'] = tabla['Calificaciones de entrenamiento']
 
     if guardar:
         carpeta = os.path.join(cfg.CARPETA_SALIDA, 'industria')
         os.makedirs(carpeta, exist_ok=True)
-        tabla.to_csv(os.path.join(carpeta, 'comparacion_industria.csv'), index=False)
-        with open(os.path.join(carpeta, 'comparacion_industria.md'), 'w', encoding='utf8') as f:
+        suf = f'_igualada_{len(train_ext)}' if igualar_datos else ''
+        tabla.to_csv(os.path.join(carpeta, f'comparacion_industria{suf}.csv'), index=False)
+        for modo, t in tablas_topk.items():
+            t.to_csv(os.path.join(carpeta, f'topk_{modo}{suf}.csv'))
+        with open(os.path.join(carpeta, f'comparacion_industria{suf}.md'), 'w', encoding='utf8') as f:
             f.write(tabla.round(3).fillna('--').to_markdown(index=False) if _tiene_tabulate() else tabla.round(3).to_string(index=False))
-        _grafica(tabla, os.path.join(carpeta, 'comparacion_industria.png'))
+        _grafica(tabla, os.path.join(carpeta, f'comparacion_industria{suf}.png'))
     return tabla
 
 
@@ -260,3 +284,23 @@ def _grafica(tabla, archivo):
     ax[2].barh([m.split(' (')[0] for m in e['Método']], e['Entrenamiento (s)'])
     ax[2].set_xlabel('Tiempo de entrenamiento (s)'); ax[2].invert_yaxis()
     plt.tight_layout(); plt.savefig(archivo, dpi=150, bbox_inches='tight'); plt.close()
+
+
+def latencia_usuario_nuevo(res, n: int = 30, tam_soporte: int = 10):
+    """
+    Tiempo de punta a punta para recomendar a un usuario nuevo con CineMap (perfil + segmento + estimación
+    sobre las candidatas + Top-5), promediado sobre n usuarios de prueba. Los otros métodos de la
+    comparación no tienen un equivalente directo para usuarios que no vieron en el entrenamiento
+    (SVD y la red con embeddings necesitarían reentrenarse o ajustar un embedding nuevo), por eso no se miden.
+    """
+    modelo, train, peliculas = res['modelo'], res['train'], res['peliculas']
+    ids_pel = modelo['ids_pel']
+    ts = []
+    for u in res['usuarios_eval'][:n]:
+        g = train[train['u'] == u].head(tam_soporte)
+        calif = {int(ids_pel[m]): float(r) for m, r in zip(g['m'], g['rating'])}
+        t0 = time.time()
+        cm.recomendar_usuario_nuevo(calif, modelo, peliculas)
+        ts.append(time.time()-t0)
+    return {'usuarios': len(ts), 'soporte': tam_soporte, 'segundos_medio': float(np.mean(ts)),
+            'segundos_p95': float(np.percentile(ts, 95))}

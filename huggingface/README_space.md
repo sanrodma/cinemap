@@ -17,14 +17,16 @@ short_description: "Cold-start movie recommender: Kohonen SOM, K-means and MLP"
 
 Demo of CineMap, a movie recommender (Kohonen map + K-means + multilayer perceptron, in NumPy) on MovieLens 25M.
 
-- **Your taste:** type a movie title (matches appear as you type), say whether you loved or liked it, and tick the well-known movies you did not like (suggestions are easier to recognize than to remember).
-- **Your mood:** choose words such as *calm* or *excited*. Each word has valence, arousal and dominance scores in the NRC VAD lexicon, and the app looks for movies with a similar emotional tone.
+- **Your mood (main):** choose words such as *calm* or *excited*. Each word has valence, arousal and dominance scores in the NRC VAD lexicon, and the app looks for movies with a similar emotional tone.
+- **Your taste (optional):** type a movie title (matches appear as you type and can be scrolled), say whether you loved or liked it, and tick well-known movies you did not like. You need at least 2 movies with 2 different ratings.
 - **Both:** a slider sets how much your mood counts next to your taste.
 - The result shows your five recommendations, the genre map of the movies as a reference, and where your profile falls on it.
 
-On first launch, the Space downloads MovieLens 25M from GroupLens and the NRC VAD lexicon from its home page (neither is redistributed) and trains the model, so the first start-up can take several minutes.
+On first launch, the Space downloads MovieLens 25M from GroupLens and the NRC VAD lexicon from its home page (neither is redistributed), trains the model, so the first start-up can take several minutes.
 
 Code and report: see the [GitHub repository](https://github.com/sanrodma/cinemap).
+
+**Data and licenses.** The MIT license covers only the CineMap code. Data: MovieLens 25M, GroupLens (Harper & Konstan, 2015). Mood: *NRC VAD Lexicon v2.1*, Saif M. Mohammad, National Research Council Canada ([home page](https://saifmohammad.com/WebPages/nrc-vad.html)), free for non-commercial research and education; it is downloaded at start-up, not redistributed or offered for download. The mood-to-movie mapping is a heuristic not validated with users, and "Mood-match percentile" is a ranking percentile, not a probability.
 
 ---
 
@@ -32,11 +34,13 @@ Code and report: see the [GitHub repository](https://github.com/sanrodma/cinemap
 
 Demo del recomendador de películas CineMap (mapa de Kohonen + K-medias + perceptrón multicapa, en NumPy) sobre MovieLens 25M. La interfaz está en inglés.
 
-- **Tu gusto:** escribe el título de una película (aparecen coincidencias mientras escribes), indica si te encantó o te gustó, y marca las películas conocidas que no te gustaron (reconocerlas es más fácil que recordarlas).
-- **Tu estado de ánimo:** elige palabras como *calm* o *excited*. Cada palabra tiene valores de valencia, activación y dominancia en el léxico NRC VAD, y la app busca películas con un tono emocional parecido.
+- **Tu estado de ánimo (principal):** elige palabras como *calm* o *excited*. Cada palabra tiene valores de valencia, activación y dominancia en el léxico NRC VAD, y la app busca películas con un tono emocional parecido.
+- **Tu gusto (opcional):** escribe el título de una película (las coincidencias aparecen mientras escribes y se recorren con scroll), indica si te encantó o te gustó, y marca las conocidas que no te gustaron. Se necesitan al menos 2 películas con 2 calificaciones distintas.
 - **Ambos:** un control deslizante define cuánto pesa el ánimo frente al gusto.
 - El resultado muestra tus cinco recomendaciones, el mapa de géneros de las películas como referencia y dónde cae tu perfil en él.
 
-Al iniciar por primera vez, el Space descarga MovieLens 25M de GroupLens y el léxico NRC VAD de su página (ninguno se redistribuye) y entrena el modelo, por lo que el primer arranque puede tardar varios minutos.
+Al iniciar por primera vez, el Space descarga MovieLens 25M de GroupLens y el léxico NRC VAD de su página (ninguno se redistribuye), entrena el modelo, por lo que el primer arranque puede tardar varios minutos.
 
 Código y reporte: ver el [repositorio de GitHub](https://github.com/sanrodma/cinemap).
+
+**Datos y licencias.** La licencia MIT cubre solo el código de CineMap. Datos: MovieLens 25M, GroupLens (Harper y Konstan, 2015). Ánimo: *NRC VAD Lexicon v2.1*, Saif M. Mohammad, National Research Council Canada ([página](https://saifmohammad.com/WebPages/nrc-vad.html)), de uso libre para investigación y educación no comercial; se descarga al iniciar, no se redistribuye ni se ofrece para descargar. El mapeo ánimo→película es una heurística no validada con personas y «Mood-match percentile» es un percentil de ranking, no una probabilidad.

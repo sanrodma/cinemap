@@ -1,0 +1,23 @@
+{
+  "semilla": 42,
+  "corte": "temporal",
+  "perfil_sin_fuga": true,
+  "usuarios": 5000,
+  "peliculas": 13816,
+  "entrenamiento": 869653,
+  "prueba": 219895,
+  "epocas_som": 15,
+  "som_convergio_por_tolerancia": false,
+  "som_ultimo_cambio": 0.893369432530354,
+  "k_segmentos": 4,
+  "muestras_pmc": 20000,
+  "neuronas_ocultas": 12,
+  "alfa": 0.1,
+  "paciencia": 5,
+  "epocas_pmc_ejecutadas": 35,
+  "usuarios_evaluados_topk": 300,
+  "n_negativos": 99,
+  "top_k": 5,
+  "rmse_validacion_muestra": 0.8781055861443711,
+  "mae_validacion_muestra": 0.6674895424228642
+}

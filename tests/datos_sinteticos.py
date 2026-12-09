@@ -29,7 +29,7 @@ def generar(carpeta, n_pel=400, n_tag=60, n_usr=300, seed=0):
         r = np.clip(np.round(r*2)/2, 0.5, 5)
         filas.append(pd.DataFrame({'userId': u+1, 'movieId': movies['movieId'].to_numpy()[ms], 'rating': r}))
     ratings = pd.concat(filas, ignore_index=True)
-    ratings['timestamp'] = 0
+    ratings['timestamp'] = rng.randint(9*10**8, 16*10**8, len(ratings))
     movies.to_csv(f'{carpeta}/movies.csv', index=False)
     scores.to_csv(f'{carpeta}/genome-scores.csv', index=False)
     tags.to_csv(f'{carpeta}/genome-tags.csv', index=False)
