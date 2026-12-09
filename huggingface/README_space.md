@@ -24,7 +24,7 @@ Demo of CineMap, a movie recommender (Kohonen map + K-means + multilayer percept
 
 On first launch, the Space downloads MovieLens 25M from GroupLens and the NRC VAD lexicon from its home page (neither is redistributed), trains the model, so the first start-up can take several minutes.
 
-Code and report: see the [GitHub repository](https://github.com/sanrodma/cinemap).
+This Space contains only the demo. The method, results, limitations, design decisions, full code, tests and the report (PDF, Spanish and English) are in the [GitHub repository](https://github.com/sanrodma/cinemap).
 
 **Data and licenses.** The MIT license covers only the CineMap code. Data: MovieLens 25M, GroupLens (Harper & Konstan, 2015). Mood: *NRC VAD Lexicon v2.1*, Saif M. Mohammad, National Research Council Canada ([home page](https://saifmohammad.com/WebPages/nrc-vad.html)), free for non-commercial research and education; it is downloaded at start-up, not redistributed or offered for download. The mood-to-movie mapping is a heuristic not validated with users, and "Mood-match percentile" is a ranking percentile, not a probability.
 
@@ -41,6 +41,6 @@ Demo del recomendador de películas CineMap (mapa de Kohonen + K-medias + percep
 
 Al iniciar por primera vez, el Space descarga MovieLens 25M de GroupLens y el léxico NRC VAD de su página (ninguno se redistribuye), entrena el modelo, por lo que el primer arranque puede tardar varios minutos.
 
-Código y reporte: ver el [repositorio de GitHub](https://github.com/sanrodma/cinemap).
+Este Space contiene solo la demo. El método, los resultados, las limitaciones, las decisiones de diseño, el código completo, las pruebas y el reporte (PDF, en español y en inglés) están en el [repositorio de GitHub](https://github.com/sanrodma/cinemap).
 
 **Datos y licencias.** La licencia MIT cubre solo el código de CineMap. Datos: MovieLens 25M, GroupLens (Harper y Konstan, 2015). Ánimo: *NRC VAD Lexicon v2.1*, Saif M. Mohammad, National Research Council Canada ([página](https://saifmohammad.com/WebPages/nrc-vad.html)), de uso libre para investigación y educación no comercial; se descarga al iniciar, no se redistribuye ni se ofrece para descargar. El mapeo ánimo→película es una heurística no validada con personas y «Mood-match percentile» es un percentil de ranking, no una probabilidad.

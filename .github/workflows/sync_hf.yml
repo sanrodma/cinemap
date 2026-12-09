@@ -8,21 +8,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Enviar al Space
+      - name: Enviar solo lo necesario para la demo al Space
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_USER: ${{ vars.HF_USER }}
           HF_SPACE: ${{ vars.HF_SPACE }}
         run: |
           set -e
-          # El Space no acepta archivos binarios (PDF) en el historial: se envía un commit nuevo, sin historial y sin PDF
-          cp huggingface/README_space.md README.md        # el Space necesita su propio README con metadatos
-          rm -f docs/*.pdf README.en.md
+          # El Space solo lleva lo que necesita la demo (código, dependencias, licencia y su propio README).
+          # Reportes, resultados, pruebas, PDFs e imágenes se quedan en GitHub: el README del Space apunta allí.
+          # Además, el Space rechaza archivos binarios en el historial, por eso se envía un commit nuevo y sin historial.
+          rm -rf /tmp/hf && mkdir /tmp/hf
+          cp app.py requirements.txt LICENSE NOTICE.md /tmp/hf/
+          cp -r cinemap /tmp/hf/cinemap
+          find /tmp/hf -name '__pycache__' -type d -prune -exec rm -rf {} +
+          cp huggingface/README_space.md /tmp/hf/README.md   # el Space necesita su propio README con metadatos
+          cd /tmp/hf
+          echo "Archivos que se envían:"; find . -type f | sort
+          git init -q -b main
           git config user.email "actions@github.com"
           git config user.name "github-actions"
-          git checkout --orphan hf-deploy
           git add -A
           git commit -q -m "Despliegue desde GitHub"
-          git push --force "https://${HF_USER}:${HF_TOKEN}@huggingface.co/spaces/${HF_USER}/${HF_SPACE}" hf-deploy:main
+          git push --force "https://${HF_USER}:${HF_TOKEN}@huggingface.co/spaces/${HF_USER}/${HF_SPACE}" main:main
