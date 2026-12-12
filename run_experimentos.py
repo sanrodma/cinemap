@@ -1,6 +1,6 @@
 """Experimentos de validación adicionales: arranque en frío real, ablaciones y repeticiones con varias semillas.
 
-  python run_experimentos.py frio          # usuarios nunca vistos al entrenar, con 2/5/10/20/50 calificaciones
+  python run_experimentos.py frio          # usuarios nunca vistos al entrenar, con 2/5/10/20/50 calificaciones (soporte aleatorio y cronológico; RMSE micro y macro)
   python run_experimentos.py ablacion      # mismo perceptrón quitando entradas (K-medias, perfil del mapa)
   python run_experimentos.py repeticiones  # 3 semillas completas (tarda ~3 veces el pipeline)
   python run_experimentos.py todo          # frío + ablación (con un solo pipeline)

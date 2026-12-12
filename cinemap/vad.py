@@ -25,6 +25,8 @@ Cómo se obtiene el VAD de una película
   El léxico NO se redistribuye ni se guarda: cada quien debe descargarlo del NRC
   (uso no comercial: investigación y educación). Citar: Mohammad, S. M. (2025). NRC VAD
   Lexicon v2: Valence, Arousal, and Dominance for over 50k English terms. arXiv:2503.23547.
+  Para las expresiones de varias palabras, citar también: Mohammad, S. M. (2025). Breaking Bad: Norms for Valence, Arousal, and
+  Dominance for over 10k English Multiword Expressions. IJCNLP-AACL 2025, doi:10.18653/v1/2025.ijcnlp-long.107.
 
 Reutiliza (importa) las funciones de nucleo.py (antes CineMap_proyecto.py), que a su vez conservan las de
 la Tarea 10 (c_ini, centroides, clase) y del perceptrón multicapa.
@@ -62,8 +64,10 @@ CARPETA_SALIDA = os.path.join(_cfg.CARPETA_SALIDA, 'vad')
 SEMILLAS = _cfg.SEMILLAS_VAD     # cada semilla repite SOM, K-medias, perceptrón y evaluación
 VAD_POTENCIA = _cfg.VAD_POTENCIA # peso de cada etiqueta = relevancia ** VAD_POTENCIA
 INCLUIR_CONTROL = True           # modelo A+VAD
+INCLUIR_SENSIBILIDAD = True      # modelos B(ex) y A+VAD(ex): igual que B y A+VAD pero con el VAD calculado SOLO con etiquetas de coincidencia exacta
 N_SOLAPE = _cfg.N_SOLAPE         # usuarios para comparar listas Top-5 entre modelos
 N_BOOTSTRAP = _cfg.N_BOOTSTRAP   # remuestreos para el intervalo de confianza pareado
+N_PERMUTACIONES = _cfg.N_PERMUTACIONES   # inversiones de signo para el valor p pareado
 
 N_USUARIOS = cm.N_USUARIOS
 MIN_CALIF_USUARIO = cm.MIN_CALIF_USUARIO
@@ -82,7 +86,10 @@ SEMILLA = cm.SEMILLA
 MOSTRAR_GRAFICAS = _cfg.MOSTRAR_GRAFICAS
 
 NOMBRES = {'A': 'A: genoma', 'B': 'B: VAD puro', 'B+': 'B+: VAD + preferencia afectiva',
-           'A+VAD': 'A+VAD (control)'}
+           'A+VAD': 'A+VAD (control)',
+           'B(ex)': 'B(ex): VAD puro, solo etiquetas exactas', 'A+VAD(ex)': 'A+VAD(ex): control, solo etiquetas exactas'}
+PRINCIPALES = ['A', 'B', 'B+', 'A+VAD']          # modelos de las tablas y figuras principales
+INFO_LEXICO = {}                                  # filas del archivo y términos únicos retenidos (lo llena cargar_lexico)
 
 # =============================================================================
 # 1. LÉXICO NRC VAD -> VAD DE CADA ETIQUETA -> VAD DE CADA PELÍCULA
@@ -95,9 +102,9 @@ PATRON_META = re.compile(r'^(oscar|afi 100|imdb top|nudity|best of|best war|gold
                          r'author:|adapted from:|movielens|criterion|free to download|easily confused|'
                          r'directorial debut|pg$|pg-13|potential oscar|watch the credits|made for tv|netflix)')
 
-def evaluar_topk_vad(modelo, train, test, rng, n_usr_eval=None, top_k=cm.TOP_K, modo='muestra', usuarios=None):
+def evaluar_topk_vad(modelo, train, test, rng, n_usr_eval=None, top_k=cm.TOP_K, modo='muestra', usuarios=None, registro=None):
     """Ranking con el constructor del modelo (con VAD si aplica); delega en nucleo.evaluar_ranking."""
-    return cm.evaluar_ranking(modelo, train, test, rng, modo, n_usr_eval or N_USUARIOS_EVAL_VAD, top_k, usuarios=usuarios)
+    return cm.evaluar_ranking(modelo, train, test, rng, modo, n_usr_eval or N_USUARIOS_EVAL_VAD, top_k, usuarios=usuarios, registro=registro)
 
 def cargar_lexico(ruta: str = RUTA_LEXICO):
     """Regresa un diccionario término -> arreglo [valencia, activación, dominancia] (escala -1 a +1)."""
@@ -109,7 +116,10 @@ def cargar_lexico(ruta: str = RUTA_LEXICO):
     lex = pd.read_csv(ruta, sep='\t', keep_default_na=False)
     lex.columns = [c.strip().lower() for c in lex.columns]
     lex['term'] = lex['term'].astype(str).str.lower().str.strip()
+    n_filas = len(lex)
     lex = lex.drop_duplicates('term').set_index('term')[['valence', 'arousal', 'dominance']].astype(float)
+    INFO_LEXICO.update({'filas_en_el_archivo': int(n_filas), 'terminos_unicos_retenidos': int(len(lex)),
+                        'filas_descartadas_por_repetidas': int(n_filas - len(lex))})
     return dict(zip(lex.index, lex.to_numpy()))
 
 def variantes_etiqueta(t: str):
@@ -254,6 +264,7 @@ def preparar_mapa(X_som, train, n_usr, semilla):
     n_neu = cm.ANCHO_MAPA*cm.ALTO_MAPA
     c_koh, epocas = entrenar_som(X_som, semilla=semilla)
     neurona_pel = clase(c_koh, X_som)[0] - 1
+    cal_som = cm.calidad_som(X_som, c_koh, semilla=semilla)
     perfil, conteo, media = perfil_usuarios(train['u'], train['m'], 
                                             train['rating'], n_usr, neurona_pel, n_neu)
     perfil = np.clip(perfil/2.0, -1, 1)
@@ -269,6 +280,7 @@ def preparar_mapa(X_som, train, n_usr, semilla):
         'media': media,
         'centros': centros,
         'epocas_som': epocas, 
+        'calidad_som': cal_som,
         'neuronas_usadas': int(np.unique(neurona_pel).size),
         # ADD: These are needed by evaluar_topk()
         'n_neuronas': n_neu  # Total neurons in map
@@ -332,8 +344,10 @@ def entrenar_y_evaluar(clave, mapa, vad_n, pref, train, test, prueba, cnt_pel, s
         'constructor': constructor           # FIX: Store constructor to use consistent features!
     }
     
-    metrics_dict, sel_list = evaluar_topk_vad(modelo, train, test, np.random.RandomState(seed_int), N_USUARIOS_EVAL_VAD)
-    metrics_cat, _ = evaluar_topk_vad(modelo, train, test, np.random.RandomState(seed_int), modo='catalogo', usuarios=sel_list)
+    reg_m, reg_o, reg_c = {}, {}, {}
+    metrics_dict, sel_list = evaluar_topk_vad(modelo, train, test, np.random.RandomState(seed_int), N_USUARIOS_EVAL_VAD, registro=reg_m)
+    metrics_ope, _ = evaluar_topk_vad(modelo, train, test, np.random.RandomState(seed_int), modo='operativo', usuarios=sel_list, registro=reg_o)
+    metrics_cat, _ = evaluar_topk_vad(modelo, train, test, np.random.RandomState(seed_int), modo='catalogo', usuarios=sel_list, registro=reg_c)
 
     return {
         'clave': clave, 
@@ -343,7 +357,9 @@ def entrenar_y_evaluar(clave, mapa, vad_n, pref, train, test, prueba, cnt_pel, s
         'rmse_val': rmse_val, 
         'pred': predecir_calificacion(constructor(prueba['u'].to_numpy(), prueba['m'].to_numpy()), w_h, w_o),
         'topk': metrics_dict,
+        'topk_operativo': metrics_ope,
         'topk_catalogo': metrics_cat,
+        'reg_muestra': reg_m, 'reg_operativo': reg_o, 'reg_catalogo': reg_c,
         'usuarios_eval': sel_list,  # Second element of tuple (list)
         'modelo': modelo  # ADD THIS LINE! Contains all keys for top_usuarios()
     }
@@ -351,19 +367,43 @@ def entrenar_y_evaluar(clave, mapa, vad_n, pref, train, test, prueba, cnt_pel, s
 # =============================================================================
 # 4. ANÁLISIS DE RESULTADOS
 # =============================================================================
-def ic_bootstrap(dif, rng, n_boot: int = N_BOOTSTRAP):
-    """Media y su intervalo de confianza 95% (bootstrap sobre usuarios)."""
+def inferencia_pareada(dif, rng, ids=None, n_boot: int = N_BOOTSTRAP, n_perm: int = N_PERMUTACIONES):
+    """
+    Inferencia sobre la diferencia media entre dos modelos evaluados sobre las mismas unidades.
+      * ids=None: cada observación es un usuario distinto. Si hay observaciones repetidas del mismo usuario (por ejemplo, de
+        semillas distintas), ids = identificador de usuario: primero se PROMEDIAN las diferencias de cada usuario y el análisis
+        sigue con una observación por usuario único.
+      * Estimando: media de las diferencias POR USUARIO, con el mismo peso para cada usuario único (no el promedio de todas las
+        observaciones usuario-semilla, que daría más peso a quien aparece en más semillas).
+      * IC 95 %: bootstrap de usuarios con reemplazo (percentiles de la media por usuario).
+      * Valor p bilateral: prueba de permutación por inversión de signos de la diferencia de cada usuario (bajo H0 la diferencia
+        es simétrica alrededor de 0), Monte Carlo con n_perm inversiones: p = (1 + #{|estadístico permutado| >= |observado|}) / (n_perm + 1).
+        El mínimo reportable es 1/(n_perm + 1).
+    Devuelve (estimación, IC inf, IC sup, p, número de usuarios únicos).
+    """
     dif = np.asarray(dif, dtype=float)
-    idx = rng.randint(0, dif.size, (n_boot, dif.size))
-    medias = dif[idx].mean(axis=1)
-    return dif.mean(), np.percentile(medias, 2.5), np.percentile(medias, 97.5)
-
-def p_bootstrap(dif, rng, n_boot: int = N_BOOTSTRAP):
-    """Media, IC95% y p-valor bilateral (bootstrap sobre usuarios) de H0: la diferencia media es 0."""
-    dif = np.asarray(dif, dtype=float)
-    medias = dif[rng.randint(0, dif.size, (n_boot, dif.size))].mean(axis=1)
-    p = 2*min(np.mean(medias <= 0), np.mean(medias >= 0))
-    return dif.mean(), np.percentile(medias, 2.5), np.percentile(medias, 97.5), float(min(max(p, 1.0/n_boot), 1.0))
+    if ids is None:
+        S, C = dif, np.ones(dif.size)
+    else:
+        _, inv = np.unique(np.asarray(ids), return_inverse=True)
+        C = np.bincount(inv).astype(float)
+        S = np.bincount(inv, weights=dif)/C          # media de cada usuario sobre las semillas en que aparece
+        C = np.ones(S.size)                           # cada usuario único pesa igual
+    K, ctot = S.size, C.sum()
+    obs = S.sum()/ctot
+    medias, extremos, hecho = [], 0, 0
+    while hecho < max(n_boot, n_perm):
+        b = min(500, max(n_boot, n_perm) - hecho)
+        if hecho < n_boot:
+            idx = rng.randint(0, K, (min(b, n_boot - hecho), K))
+            medias.append(S[idx].sum(axis=1)/C[idx].sum(axis=1))
+        if hecho < n_perm:
+            signos = rng.randint(0, 2, (min(b, n_perm - hecho), K))*2 - 1
+            extremos += int(np.sum(np.abs((signos*S).sum(axis=1)/ctot) >= abs(obs) - 1e-12))
+        hecho += b
+    medias = np.concatenate(medias)
+    p = (1 + extremos)/(n_perm + 1)
+    return obs, float(np.percentile(medias, 2.5)), float(np.percentile(medias, 97.5)), float(p), K
 
 def holm(p):
     """Corrección de Holm-Bonferroni (controla el error tipo I de la familia de comparaciones)."""
@@ -372,9 +412,10 @@ def holm(p):
         previo = max(previo, min((p.size - r)*p[i], 1.0)); aj[i] = previo
     return aj
 
-def top_usuarios(modelo, usuarios, vistas_train, candidatas, top=TOP_K):
-    """Top-k películas candidatas (no vistas en entrenamiento) con mayor calificación estimada."""
+def top_usuarios(modelo, usuarios, vistas_train, candidatas, top=TOP_K, rng=None):
+    """Top-k películas candidatas (no vistas en entrenamiento) con mayor calificación estimada; los empates se rompen al azar con semilla fija."""
     res = {}
+    rng = np.random.RandomState(SEMILLA) if rng is None else rng
     
     # FIX: Need to access map data from modelo['mapa'] or pass it separately
     for u in usuarios:
@@ -383,7 +424,7 @@ def top_usuarios(modelo, usuarios, vistas_train, candidatas, top=TOP_K):
         # The constructor needs the full mapa dictionary
         X = modelo['constructor'](np.full(cand.size, u), cand)
         est = predecir_calificacion(X, modelo['w_h'], modelo['w_o'])
-        res[u] = cand[np.argsort(-est)[:top]]
+        res[u] = cand[cm._mejores(est, top, rng)]
     
     return res
 
@@ -478,10 +519,31 @@ def principal():
     pd.Series(mp, name='fraccion_del_peso').to_csv(f'{CARPETA_SALIDA}/peso_por_tipo_de_coincidencia.csv')
     t_ex = tabla_vad.copy(); t_ex.loc[t_ex['tipo'] != 'exacta', ['V', 'A', 'D']] = np.nan
     vad_ex, _ = vad_peliculas(df_genoma, t_ex)
-    corr_ex = [float(np.corrcoef(vad[:, j], vad_ex[:, j])[0, 1]) for j in range(3)]
-    print(f'Sensibilidad: correlación del VAD de película con y sin etiquetas parciales (V, A, D): {np.round(corr_ex, 3)}')
-    pd.DataFrame({'dimension': ['V', 'A', 'D'], 'correlacion_con_solo_exactas': corr_ex}).to_csv(
-        f'{CARPETA_SALIDA}/sensibilidad_solo_exactas.csv', index=False)
+    print(f"Léxico: {INFO_LEXICO.get('filas_en_el_archivo')} filas en el archivo, {INFO_LEXICO.get('terminos_unicos_retenidos')} términos únicos retenidos "
+          f"({INFO_LEXICO.get('filas_descartadas_por_repetidas')} descartadas por repetidas tras pasar a minúsculas)")
+    pd.Series(INFO_LEXICO).to_csv(f'{CARPETA_SALIDA}/lexico_conteo.csv', header=['valor'])
+    # Sensibilidad del VAD de las películas a las coincidencias parciales: correlación lineal (Pearson), de rangos (Spearman, Kendall)
+    # y coincidencia de los extremos (las N películas con valores más altos y más bajos), con todas las películas y con las candidatas.
+    from scipy.stats import spearmanr, kendalltau
+    cnt_tmp = np.bincount(train['m'], minlength=n_pel)
+    ord_tmp = np.argsort(-cnt_tmp)[:2000]; cand_tmp = ord_tmp[cnt_tmp[ord_tmp] >= MIN_VOTOS_REC]
+    N_EXT = _cfg.N_EXTREMOS_VAD
+    def _extremos(v, w, n):
+        ov, ow = np.argsort(v), np.argsort(w)
+        return len(set(ov[-n:]) & set(ow[-n:]))/n, len(set(ov[:n]) & set(ow[:n]))/n
+    filas_s = []
+    for j, dim in enumerate(['V', 'A', 'D']):
+        for conj, idx in (('todas las películas', np.arange(n_pel)), ('candidatas del recomendador', cand_tmp)):
+            x, y = vad[idx, j], vad_ex[idx, j]
+            alto, bajo = _extremos(x, y, min(N_EXT, idx.size//2))
+            filas_s.append({'dimension': dim, 'conjunto': conj, 'peliculas': int(idx.size),
+                            'pearson': float(np.corrcoef(x, y)[0, 1]), 'spearman': float(spearmanr(x, y)[0]),
+                            'kendall_tau': float(kendalltau(x, y)[0]), f'coincidencia_top{N_EXT}_mas_altas': alto,
+                            f'coincidencia_top{N_EXT}_mas_bajas': bajo})
+    sens = pd.DataFrame(filas_s)
+    print('Sensibilidad del VAD de película a las etiquetas parciales (completo vs. solo exactas):')
+    print(sens.round(3).to_string(index=False))
+    sens.to_csv(f'{CARPETA_SALIDA}/sensibilidad_solo_exactas.csv', index=False)
     print(f'Masa de relevancia cubierta por película (peso relevancia^{VAD_POTENCIA:g}): '
           f'media {masa.mean():.1%} | percentil 10 {np.percentile(masa, 10):.1%} | mínimo {masa.min():.1%}')
     print('VAD de las películas (escala del léxico): promedio', np.round(vad.mean(axis=0), 3),
@@ -490,9 +552,12 @@ def principal():
     vad_z = estandarizar(vad)
     vad_n = np.clip(vad_z, -3, 3)/3                       # entradas del perceptrón en [-1, 1]
     X_vad = pd.DataFrame(vad_z, index=df_genoma.index, columns=['V', 'A', 'D'])   # entrada del SOM de B
+    vad_ex_z = estandarizar(vad_ex)                      # igual, pero con el VAD calculado solo con etiquetas exactas
+    vad_ex_n = np.clip(vad_ex_z, -3, 3)/3
+    X_vad_ex = pd.DataFrame(vad_ex_z, index=df_genoma.index, columns=['V', 'A', 'D'])
 
     # ---------------- Referencias independientes del modelo ----------------
-    prueba = test.sample(n=min(N_PARES_PRUEBA, len(test)), random_state=SEMILLA).reset_index(drop=True)
+    prueba = cm.seleccionar_prueba(test).reset_index(drop=True)
     real = prueba['rating'].to_numpy()
     media_global = train['rating'].mean()
     cnt_pel = np.bincount(train['m'], minlength=n_pel)
@@ -510,7 +575,10 @@ def principal():
     espec = {'A': ('genoma', False), 'B': ('vad', False), 'B+': ('vad', True)}
     if INCLUIR_CONTROL:
         espec['A+VAD'] = ('genoma', True)
-    entradas_som = {'genoma': df_genoma, 'vad': X_vad}
+    if INCLUIR_SENSIBILIDAD:
+        espec['B(ex)'] = ('vad_ex', False); espec['A+VAD(ex)'] = ('genoma', True)
+    entradas_som = {'genoma': df_genoma, 'vad': X_vad, 'vad_ex': X_vad_ex}
+    vad_de = {'A+VAD(ex)': vad_ex_n}                     # fuente de VAD de cada modelo con extras (por omisión, el VAD completo)
     resultados, mapas_semilla0 = [], {}
     for semilla in SEMILLAS:
         print(f'\n########## SEMILLA {semilla} ##########')
@@ -522,8 +590,9 @@ def principal():
             mapa = cache_mapa[tipo_som]
             print(f'Neuronas con películas: {mapa["neuronas_usadas"]}/{cm.ANCHO_MAPA*cm.ALTO_MAPA} | épocas SOM: {mapa["epocas_som"]} '
                   f'| usuarios por segmento: {np.bincount(mapa["clases"])[1:]}')
-            pref = preferencia_afectiva(train, vad_n, mapa['media'], n_usr) if extras else None
-            r = entrenar_y_evaluar(clave, mapa, vad_n if extras else None, pref, train, test, prueba,
+            vad_modelo = vad_de.get(clave, vad_n)
+            pref = preferencia_afectiva(train, vad_modelo, mapa['media'], n_usr) if extras else None
+            r = entrenar_y_evaluar(clave, mapa, vad_modelo if extras else None, pref, train, test, prueba,
                        cnt_pel, semilla, ids_pel)  # ADD: ids_pel parameter!
             r['mapa'] = mapa
             h = r['topk']['Perceptrón (CineMap)']
@@ -548,14 +617,14 @@ def principal():
                       'NDCG@5_catalogo': np.mean([r['topk_catalogo']['Perceptrón (CineMap)']['NDCG@5'] for r in rs]),
                       'Recall@5_catalogo': np.mean([r['topk_catalogo']['Perceptrón (CineMap)']['Recall@5'] for r in rs])})
     tabla = pd.DataFrame(filas).set_index('modelo')
-    pop = [r['topk']['Lo más popular'] for r in resultados if r['clave'] == claves[0]]
+    pop = [r['topk']['Más votadas'] for r in resultados if r['clave'] == claves[0]]
     azr = [r['topk']['Azar'] for r in resultados if r['clave'] == claves[0]]
     base = {'rmse': {'media película': base_rmse['media película'], 'media usuario': base_rmse['media usuario']},
-            'hit': {'popular': np.mean([p['HitRate@%d' % TOP_K] for p in pop]), 'azar': np.mean([p['HitRate@%d' % TOP_K] for p in azr])},
-            'prec': {'popular': np.mean([p['Precision@%d' % TOP_K] for p in pop]), 'azar': np.mean([p['Precision@%d' % TOP_K] for p in azr])}}
+            'hit': {'más votadas': np.mean([p['HitRate@%d' % TOP_K] for p in pop]), 'azar': np.mean([p['HitRate@%d' % TOP_K] for p in azr])},
+            'prec': {'más votadas': np.mean([p['Precision@%d' % TOP_K] for p in pop]), 'azar': np.mean([p['Precision@%d' % TOP_K] for p in azr])}}
     print(tabla.round(4).to_string())
     print('Referencias RMSE:', {k: round(v, 4) for k, v in base_rmse.items()})
-    print(f'Referencias Top-{TOP_K}: popular HitRate {base["hit"]["popular"]:.3f} / Prec {base["prec"]["popular"]:.3f} | '
+    print(f'Referencias Top-{TOP_K}: más votadas HitRate {base["hit"]["más votadas"]:.3f} / Prec {base["prec"]["más votadas"]:.3f} | '
           f'azar HitRate {base["hit"]["azar"]:.3f} / Prec {base["prec"]["azar"]:.3f}')
     n_ev = len(resultados[0]['usuarios_eval']); p = tabla['HitRate@5'].mean()
     print(f'Error estándar binomial del Hit Rate con {n_ev} usuarios: ±{np.sqrt(p*(1-p)/n_ev):.3f} '
@@ -565,24 +634,77 @@ def principal():
     # ---------------- Comparación pareada por usuario ----------------
     print('\n===== COMPARACIÓN PAREADA (RMSE por usuario, mismas calificaciones ocultas) =====')
     rng_b = np.random.RandomState(SEMILLA)
-    err2 = {c: np.mean([(r['pred'] - real)**2 for r in resultados if r['clave'] == c], axis=0) for c in claves}
-    rmse_usr = {c: np.sqrt(pd.Series(err2[c]).groupby(prueba['u'].to_numpy()).mean()) for c in claves}
-    pares = [(x, y) for x, y in [('B', 'A'), ('B+', 'A'), ('B+', 'B'), ('A+VAD', 'A'), ('B+', 'A+VAD')]
-             if x in claves and y in claves]
+    u_pr = prueba['u'].to_numpy()
+    # Estimando de la tabla pareada: para cada usuario y cada semilla, RMSE del usuario = raíz del error cuadrático medio de SUS
+    # calificaciones ocultas; diferencia entre los dos modelos (misma semilla); promedio de esa diferencia entre semillas;
+    # el IC es un bootstrap sobre usuarios. Cada usuario pesa igual, sin importar cuántas calificaciones ocultas tenga.
+    # Es distinto de la diferencia entre los RMSE agregados de la tabla principal (todas las calificaciones juntas, así que
+    # los usuarios con más calificaciones pesan más): ambos se muestran.
+    def _rmse_usr(r):
+        return np.sqrt(pd.Series((r['pred'] - real)**2).groupby(u_pr).mean())
+    def _por_semilla(c, sem):
+        return [r for r in resultados if r['clave'] == c and r['semilla'] == sem][0]
+    pares = [(x, y) for x, y in [('B', 'A'), ('B+', 'A'), ('B+', 'B'), ('A+VAD', 'A'), ('B+', 'A+VAD'),
+                                 ('B(ex)', 'B'), ('A+VAD(ex)', 'A+VAD')] if x in claves and y in claves]
     filas = []
     for x, y in pares:
-        dif = (rmse_usr[x] - rmse_usr[y]).to_numpy()
-        m, lo, hi, p = p_bootstrap(dif, rng_b)
-        filas.append({'comparacion': f'{x} - {y}', 'dif_RMSE_media': m, 'IC95_inf': lo, 'IC95_sup': hi,
-                      'p_bootstrap': p, 'usuarios': dif.size})
+        dif_s = [(_rmse_usr(_por_semilla(x, sem)) - _rmse_usr(_por_semilla(y, sem))) for sem in SEMILLAS]
+        dif = pd.concat(dif_s, axis=1).mean(axis=1).to_numpy()
+        agregada = float(np.mean([rmse(real, _por_semilla(x, sem)['pred']) - rmse(real, _por_semilla(y, sem)['pred']) for sem in SEMILLAS]))
+        m, lo, hi, p, n_cl = inferencia_pareada(dif, rng_b)
+        filas.append({'comparacion': f'{x} - {y}', 'dif_RMSE_por_usuario_media': m, 'IC95_inf': lo, 'IC95_sup': hi,
+                      'p_permutacion': p, 'usuarios': n_cl, 'dif_RMSE_agregado_media_semillas': agregada})
     pareada = pd.DataFrame(filas)
-    pareada['p_Holm'] = holm(pareada['p_bootstrap'])          # familia = todas las comparaciones de esta tabla
+    pareada['p_Holm'] = holm(pareada['p_permutacion'])          # familia = todas las comparaciones de esta tabla
     pareada['veredicto'] = [('sin diferencia clara tras corregir por comparaciones múltiples' if ph >= 0.05 else
                              (f'{c.split(" - ")[0]} mejor' if d < 0 else f'{c.split(" - ")[1]} mejor'))
-                            for c, d, ph in zip(pareada['comparacion'], pareada['dif_RMSE_media'], pareada['p_Holm'])]
-    print('(diferencia de RMSE por usuario; negativa = el primer modelo predice mejor)')
+                            for c, d, ph in zip(pareada['comparacion'], pareada['dif_RMSE_por_usuario_media'], pareada['p_Holm'])]
+    print('(diferencia de RMSE; negativa = el primer modelo predice mejor. "por_usuario" = promedio de las diferencias de RMSE de cada usuario; '
+          '"agregado" = diferencia entre los RMSE de todas las calificaciones juntas, promedio entre semillas)')
     print(pareada.round(4).to_string(index=False))
     pareada.to_csv(f'{CARPETA_SALIDA}/comparacion_pareada.csv', index=False)
+
+    # ---------------- Comparación pareada en métricas de ranking ----------------
+    print('\n===== COMPARACIÓN PAREADA EN RANKING (por usuario; mismas listas de usuarios en cada semilla) =====')
+    filas = []
+    for modo, clave_reg in (('muestra', 'reg_muestra'), ('operativo', 'reg_operativo'), ('catalogo', 'reg_catalogo')):
+        for metrica in ('HitRate', 'NDCG'):
+            bloque = []
+            for x, y in pares:
+                difs, ids = [], []
+                for sem in SEMILLAS:
+                    rx, ry = _por_semilla(x, sem), _por_semilla(y, sem)
+                    assert list(rx['usuarios_eval']) == list(ry['usuarios_eval']), 'los modelos deben evaluarse sobre los mismos usuarios'
+                    difs.append(np.asarray(rx[clave_reg]['Perceptrón (CineMap)'][metrica], dtype=float)
+                                - np.asarray(ry[clave_reg]['Perceptrón (CineMap)'][metrica], dtype=float))
+                    ids.append(np.asarray(rx['usuarios_eval']))
+                dif = np.concatenate(difs)       # observaciones usuario-semilla; un mismo usuario puede salir en varias semillas
+                m, lo, hi, p, n_cl = inferencia_pareada(dif, rng_b, ids=np.concatenate(ids))   # cluster = usuario
+                filas.append({'modo': modo, 'metrica': f'{metrica}@{TOP_K}', 'comparacion': f'{x} - {y}', 'dif_media': m,
+                              'IC95_inf': lo, 'IC95_sup': hi, 'p_permutacion': p, 'observaciones': dif.size, 'usuarios_unicos': n_cl})
+    par_rank = pd.DataFrame(filas)
+    par_rank['p_Holm'] = np.nan
+    for (modo, metrica), g in par_rank.groupby(['modo', 'metrica']):      # familia = las comparaciones de cada modo y métrica
+        par_rank.loc[g.index, 'p_Holm'] = holm(g['p_permutacion'])
+    print('(diferencia de la métrica; positiva = el primer modelo recomienda mejor)')
+    print(par_rank.round(4).to_string(index=False))
+    par_rank.to_csv(f'{CARPETA_SALIDA}/comparacion_pareada_ranking.csv', index=False)
+
+    # ---------------- Todas las métricas de ranking por modelo y modo (media entre semillas) ----------------
+    filas = []
+    for c in claves:
+        for modo, k in (('muestra', 'topk'), ('operativo', 'topk_operativo'), ('catalogo', 'topk_catalogo')):
+            for met in ('Perceptrón (CineMap)', 'Más votadas', 'Mejor media suavizada', 'Azar'):
+                if c != claves[0] and met != 'Perceptrón (CineMap)':
+                    continue            # las referencias no dependen del modelo: se reportan una vez
+                vals = [r[k][met] for r in resultados if r['clave'] == c and met in r[k]]   # los modelos de esta extensión no traen media suavizada
+                if not vals:
+                    continue
+                f = {'modelo': c if met == 'Perceptrón (CineMap)' else 'referencia', 'metodo': met, 'modo': modo}
+                for col in vals[0]:
+                    f[col] = float(np.mean([v[col] for v in vals]))
+                filas.append(f)
+    pd.DataFrame(filas).to_csv(f'{CARPETA_SALIDA}/metricas_completas.csv', index=False)
 
     # ---------------- ¿Recomiendan lo mismo? ----------------
     print('\n===== SOLAPE DE LAS LISTAS TOP-5 (semilla %d) =====' % SEMILLAS[0])
@@ -624,7 +746,9 @@ def principal():
 
     # ---------------- Figuras ----------------
     graficar_mapas_vad(mapas_semilla0, vad_z, f'{CARPETA_SALIDA}/mapa_vad.png')
-    graficar_comparacion(tabla, base, f'{CARPETA_SALIDA}/comparacion_modelos.png')
+    graficar_comparacion(tabla.loc[[c for c in PRINCIPALES if c in tabla.index]], base, f'{CARPETA_SALIDA}/comparacion_modelos.png')
+    pd.DataFrame([{'modelo': r['clave'], 'semilla': r['semilla'], **r['mapa']['calidad_som']} for r in resultados]
+                 ).to_csv(f'{CARPETA_SALIDA}/calidad_som_por_modelo.csv', index=False)
 
     print(f'\nTiempo total: {(time.time()-t0)/60:.1f} min')
     return tabla, pareada, solape, perfil_vad

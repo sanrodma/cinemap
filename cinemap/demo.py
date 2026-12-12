@@ -354,7 +354,8 @@ def recomendar(paquete, calif_titulos, animos=None, peso_animo=0.5, top=cfg.TOP_
     else:
         puntaje, modo = -dist, 'mood only'
     puntaje = np.where(validos, puntaje, -np.inf)
-    orden = np.argsort(-puntaje)[:top]
+    # Empates (películas de una misma neurona tienen la misma estimación): al azar con semilla fija, igual que en la evaluación.
+    orden = cm._mejores(puntaje, top, np.random.RandomState(cfg.SEMILLA))
 
     ids_rec = ids_pel[cand[orden]]
     neuronas = [int(modelo['neurona_pel'][c]) for c in cand[orden]]
@@ -514,7 +515,7 @@ def construir_app():
                 gr.update(value=fig_a, visible=fig_a is not None))
 
     with gr.Blocks(title='CineMap') as app:
-        gr.Markdown('# CineMap: movie recommender with classic neural networks\n'
+        gr.Markdown('# CineMap: Movie Recommendation with a SOM, K-means, and an MLP\n'
                     'Kohonen map + K-means + multilayer perceptron, written in NumPy, on MovieLens 25M. '
                     + ('Tell it how you feel today and, optionally, which movies you like, and get five recommendations.'
                        if hay_animo else 'Tell it which movies you like and get five recommendations.'))
@@ -584,7 +585,7 @@ def construir_app():
         gr.Markdown('Academic project (ITESO, Master\'s in Data Science). The goal is not to beat industrial systems, '
                     'but to show what each classic method contributes; see the report and the comparison in the '
                     '[GitHub repository](https://github.com/sanrodma/cinemap). '
-                    'Data: MovieLens 25M, GroupLens (Harper & Konstan, 2015). '
+                    'Data: MovieLens 25M, GroupLens (Harper & Konstan, 2015; tag genome: Vig, Sen & Riedl, 2012). '
                     'Mood: NRC VAD Lexicon v2.1 (Mohammad, 2025), National Research Council Canada, free for non-commercial '
                     'research and education and downloaded at start-up from [its home page](https://saifmohammad.com/WebPages/nrc-vad.html); '
                     'it is not redistributed. The mood-to-movie mapping is a heuristic that has not been validated with users. '

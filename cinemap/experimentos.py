@@ -34,29 +34,53 @@ def _perfil_desde_soporte(sop, n_usr, modelo):
     return cm.completar_perfil(perfil, conteo, modelo['centros'], clases), clases, media
 
 
-def arranque_frio(calif, neurona_pel, ids_pel, tamanos=None, semilla: int = cfg.SEMILLA, guardar: bool = True):
+def _rmse_por_usuario(u, real, pred):
+    """RMSE y MAE de CADA usuario (sobre sus calificaciones ocultas), como Series indexadas por usuario."""
+    e = pd.DataFrame({'u': u, 'e2': (real - pred)**2, 'ea': np.abs(real - pred)})
+    g = e.groupby('u')
+    return np.sqrt(g['e2'].mean()), g['ea'].mean()
+
+
+def arranque_frio(calif, neurona_pel, ids_pel, tamanos=None, semilla: int = cfg.SEMILLA, guardar: bool = True,
+                  ordenes=None):
     """
-    Protocolo:
-      1. Se separan al azar PROP_USUARIOS_NUEVOS de los usuarios (solo entre los que tienen >= max(tamanos)+10
-         calificaciones). Esos usuarios NO participan en K-medias ni en el perceptrón.
-      2. Con los demás se entrena el modelo (K-medias + perceptrón con perfil sin fuga). El mapa (SOM) solo usa el
+    Protocolo (todo lo que condiciona los resultados está aquí y se escribe en arranque_frio_metadatos.json):
+      1. Elegibilidad. Solo pueden ser "usuarios nuevos" los que tienen al menos max(tamanos) + MARGEN_USUARIOS_NUEVOS
+         calificaciones (60 con los valores por omisión): hace falta que sobren calificaciones para ocultar. Por tanto son
+         usuarios nuevos PARA EL MODELO pero usuarios activos de MovieLens; no representan a alguien recién registrado que
+         nunca pasará de unas pocas calificaciones.
+      2. Se separan al azar PROP_USUARIOS_NUEVOS de los usuarios (entre los elegibles). Esos usuarios NO participan en
+         K-medias ni en el perceptrón; con los demás se entrena el modelo (perfil sin fuga). El mapa (SOM) solo usa el
          genoma de las películas, no a los usuarios.
-      3. Cada usuario nuevo tiene un orden aleatorio fijo de sus calificaciones; sus primeras s son el soporte
-         (los soportes son anidados) y el resto se oculta. Se estima lo oculto y se evalúa el Top-5.
+      3. Soporte: las s calificaciones conocidas de cada usuario nuevo (s = 2, 5, 10, 20, 50; anidadas) se eligen de dos maneras:
+           'aleatorio'    un subconjunto al azar de sus calificaciones (simula recibir una muestra de lo que calificará);
+           'cronologico'  las s PRIMERAS por fecha (simula a quien apenas empieza); necesita la columna 'ts'.
+         El resto de sus calificaciones se oculta y se estima.
+      4. RMSE y MAE en dos versiones: 'micro' (todas las calificaciones ocultas juntas, así que los usuarios con más
+         calificaciones pesan más) y 'macro' (promedio de los RMSE/MAE de cada usuario: todos pesan igual). Además, en las
+         filas de las referencias, el porcentaje de usuarios en los que CineMap tiene menor RMSE que esa referencia.
+      5. Top-5: se evalúan N_USUARIOS_EVAL usuarios elegidos AL AZAR (semilla fija) entre los que tienen al menos una
+         calificación >= 4 fuera de los soportes de TODAS las s y de ambos órdenes; son los mismos usuarios para todo s.
     """
     tamanos = tamanos or cfg.TAM_SOPORTE
+    ordenes = [o for o in (ordenes or cfg.ORDENES_SOPORTE)]
+    if 'cronologico' in ordenes and 'ts' not in calif.columns:
+        print("Aviso: no hay timestamps ('ts'); se omite el soporte cronológico.")
+        ordenes = [o for o in ordenes if o != 'cronologico']
     os.makedirs(CARPETA, exist_ok=True)
     rng = np.random.RandomState(semilla)
     n_pel = len(ids_pel)
     cuenta = calif.groupby('u').size()
-    elegibles = cuenta[cuenta >= max(tamanos)+10].index.to_numpy()
+    minimo = max(tamanos) + cfg.MARGEN_USUARIOS_NUEVOS
+    elegibles = cuenta[cuenta >= minimo].index.to_numpy()
     n_nuevos = int(round(cfg.PROP_USUARIOS_NUEVOS*cuenta.size))
     nuevos = rng.choice(elegibles, size=min(n_nuevos, elegibles.size), replace=False)
     es_nuevo = np.isin(calif['u'].to_numpy(), nuevos)
     ent = calif[~es_nuevo].copy()
     ent['u'] = pd.factorize(ent['u'])[0]
     n_ent = int(ent['u'].nunique())
-    print(f'Arranque en frío: {n_ent} usuarios de entrenamiento | {nuevos.size} usuarios nuevos (nunca vistos al entrenar)')
+    print(f'Arranque en frío: {n_ent} usuarios de entrenamiento | {nuevos.size} usuarios nuevos (nunca vistos al entrenar) '
+          f'elegidos entre {elegibles.size} con >= {minimo} calificaciones (de {cuenta.size} usuarios)')
 
     n_neu = cm.ANCHO_MAPA*cm.ALTO_MAPA
     perfil, conteo, media = cm.construir_perfiles(ent, n_ent, neurona_pel, n_neu)
@@ -67,60 +91,92 @@ def arranque_frio(calif, neurona_pel, ids_pel, tamanos=None, semilla: int = cfg.
     base['n_usr_train'] = n_ent
     print(f'Modelo de arranque en frío: RMSE validación {red["rmse_val"]:.4f} (30% de la muestra de entrenamiento)')
 
-    nu = calif[es_nuevo].copy()
-    nu['u'] = pd.factorize(nu['u'])[0]
-    nu = nu.assign(_o=rng.rand(len(nu)))
-    nu = nu.sort_values(['u', '_o']).reset_index(drop=True)
-    nu['pos'] = nu.groupby('u').cumcount()
+    nu0 = calif[es_nuevo].copy()
+    nu0['u'] = pd.factorize(nu0['u'])[0]
+    n_nu = int(nu0['u'].nunique())
     tam_max = max(tamanos)
-    rel_ultimas = nu[(nu['pos'] >= tam_max) & (nu['rating'] >= 4)].groupby('u').size()
-    usuarios_rank = rel_ultimas.index.to_numpy()[:cfg.N_USUARIOS_EVAL]      # mismos usuarios para todo s
+    rng_orden = np.random.RandomState(semilla + 1)
+    nu0 = nu0.assign(_o=rng_orden.rand(len(nu0)))
+    ordenado = {}
+    for o in ordenes:
+        if o == 'aleatorio':
+            x = nu0.sort_values(['u', '_o'])
+        else:
+            x = nu0.assign(_t=nu0['ts'].astype(float) + 0.5*nu0['_o']).sort_values(['u', '_t'])   # ts entero: el ruido <1 solo desempata
+        x = x.reset_index(drop=True); x['pos'] = x.groupby('u').cumcount()
+        ordenado[o] = x
+    # usuarios del Top-5: AL AZAR entre los que tienen una relevante (>=4) fuera de todos los soportes, en todos los órdenes
+    aptos = None
+    for o, x in ordenado.items():
+        s_o = set(x[(x['pos'] >= tam_max) & (x['rating'] >= 4)]['u'].unique())
+        aptos = s_o if aptos is None else aptos & s_o
+    aptos = np.array(sorted(aptos))
+    usuarios_rank = np.random.RandomState(semilla + 2).choice(aptos, size=min(cfg.N_USUARIOS_EVAL, aptos.size), replace=False)
+    print(f'Top-5: {usuarios_rank.size} usuarios elegidos al azar entre {aptos.size} aptos (de {n_nu} usuarios nuevos)')
 
     filas = []
-    for s in tamanos:
-        sop = nu[nu['pos'] < s][['u', 'm', 'rating']].reset_index(drop=True)
-        oc = nu[nu['pos'] >= s][['u', 'm', 'rating']].reset_index(drop=True)
-        n_nu = int(nu['u'].nunique())
-        perfil_n, clases_n, media_n = _perfil_desde_soporte(sop, n_nu, base)
-        X = cm.construir_caracteristicas(perfil_n, clases_n, media_n, oc['u'].to_numpy(), oc['m'].to_numpy(),
-                                         neurona_pel, centros.shape[0])
-        pred = cm.predecir_calificacion(X, red['w_h'], red['w_o'])
-        real = oc['rating'].to_numpy()
-        fila_rmse = {'CineMap (perceptrón)': (cm.rmse(real, pred), cm.mae(real, pred)),
-                     'Media de las s calificaciones del usuario': (cm.rmse(real, media_n[oc['u']]), cm.mae(real, media_n[oc['u']])),
-                     'Media bayesiana de la película': (cm.rmse(real, media_bayes[oc['m']]), cm.mae(real, media_bayes[oc['m']])),
-                     'Media de la película + sesgo del usuario': None}
-        sesgo_u = media_n[oc['u']] - ent['rating'].mean()
-        p_sesgo = np.clip(media_bayes[oc['m']] + sesgo_u, 0.5, 5.0)
-        fila_rmse['Media de la película + sesgo del usuario'] = (cm.rmse(real, p_sesgo), cm.mae(real, p_sesgo))
-        modelo_s = dict(base, perfil=perfil_n, clases=clases_n, media=media_n)
-        rank = {}
-        for modo in ('operativo', 'catalogo'):
-            r, _ = cm.evaluar_ranking(modelo_s, sop, oc, np.random.RandomState(semilla), modo, usuarios=usuarios_rank)
-            rank[modo] = r
-        metodos = ['Perceptrón (CineMap)', 'Lo más popular', 'Mejor calificada (media bayesiana)', 'Azar']
-        for met in metodos:
-            f = {'s_calificaciones_conocidas': s, 'metodo': met, 'usuarios_RMSE': n_nu, 'pares_ocultos': len(oc),
-                 'usuarios_ranking': len(usuarios_rank)}
-            clave = 'CineMap (perceptrón)' if met == 'Perceptrón (CineMap)' else {
-                'Mejor calificada (media bayesiana)': 'Media bayesiana de la película'}.get(met)
-            if clave in fila_rmse:
-                f['RMSE'], f['MAE'] = fila_rmse[clave]
+    for o in ordenes:
+        nu = ordenado[o]
+        for s in tamanos:
+            sop = nu[nu['pos'] < s][['u', 'm', 'rating']].reset_index(drop=True)
+            oc = nu[nu['pos'] >= s][['u', 'm', 'rating']].reset_index(drop=True)
+            perfil_n, clases_n, media_n = _perfil_desde_soporte(sop, n_nu, base)
+            X = cm.construir_caracteristicas(perfil_n, clases_n, media_n, oc['u'].to_numpy(), oc['m'].to_numpy(),
+                                             neurona_pel, centros.shape[0])
+            pred = cm.predecir_calificacion(X, red['w_h'], red['w_o'])
+            real = oc['rating'].to_numpy(); u_oc = oc['u'].to_numpy()
+            sesgo_u = media_n[u_oc] - ent['rating'].mean()
+            preds = {'CineMap (perceptrón)': pred,
+                     'Media de las s calificaciones del usuario': media_n[u_oc],
+                     'Media suavizada de la película': media_bayes[oc['m']],
+                     'Media suavizada de la película + sesgo del usuario': np.clip(media_bayes[oc['m']] + sesgo_u, 0.5, 5.0)}
+            por_usr = {k: _rmse_por_usuario(u_oc, real, p) for k, p in preds.items()}
+            rmse_cm = por_usr['CineMap (perceptrón)'][0]
+            fila_rmse = {}
+            for k, p in preds.items():
+                r_u, m_u = por_usr[k]
+                fila_rmse[k] = {'RMSE': cm.rmse(real, p), 'MAE': cm.mae(real, p),          # micro
+                                'RMSE_macro': float(r_u.mean()), 'MAE_macro': float(m_u.mean()),
+                                'pct_usuarios_donde_CineMap_tiene_menor_RMSE': (None if k == 'CineMap (perceptrón)'
+                                                                              else float((rmse_cm < r_u.reindex(rmse_cm.index)).mean()))}
+            modelo_s = dict(base, perfil=perfil_n, clases=clases_n, media=media_n)
+            rank = {}
             for modo in ('operativo', 'catalogo'):
-                for k, v in rank[modo][met].items():
-                    f[f'{k} [{modo}]'] = v
-            filas.append(f)
-        for nom, (r_, m_) in fila_rmse.items():
-            if nom in ('Media de las s calificaciones del usuario', 'Media de la película + sesgo del usuario'):
-                filas.append({'s_calificaciones_conocidas': s, 'metodo': nom, 'usuarios_RMSE': n_nu,
-                              'pares_ocultos': len(oc), 'RMSE': r_, 'MAE': m_})
-        print(f's={s:2d}: RMSE CineMap {fila_rmse["CineMap (perceptrón)"][0]:.4f} | media del usuario '
-              f'{fila_rmse["Media de las s calificaciones del usuario"][0]:.4f} | película+sesgo '
-              f'{fila_rmse["Media de la película + sesgo del usuario"][0]:.4f}')
+                r, _ = cm.evaluar_ranking(modelo_s, sop, oc, np.random.RandomState(semilla), modo, usuarios=usuarios_rank)
+                rank[modo] = r
+            metodos = ['Perceptrón (CineMap)', 'Más votadas', 'Mejor media suavizada', 'Azar']
+            clave_rmse = {'Perceptrón (CineMap)': 'CineMap (perceptrón)', 'Mejor media suavizada': 'Media suavizada de la película'}
+            comun = {'soporte': o, 's_calificaciones_conocidas': s, 'usuarios_RMSE': n_nu, 'pares_ocultos': len(oc),
+                     'usuarios_ranking': len(usuarios_rank)}
+            for met in metodos:
+                f = dict(comun, metodo=met)
+                if met in clave_rmse:
+                    f.update(fila_rmse[clave_rmse[met]])
+                for modo in ('operativo', 'catalogo'):
+                    for k, v in rank[modo][met].items():
+                        f[f'{k} [{modo}]'] = v
+                filas.append(f)
+            for nom in ('Media de las s calificaciones del usuario', 'Media suavizada de la película + sesgo del usuario'):
+                filas.append(dict(comun, metodo=nom, **fila_rmse[nom]))
+            fr = fila_rmse
+            print(f'[{o}] s={s:2d}: RMSE micro/macro CineMap {fr["CineMap (perceptrón)"]["RMSE"]:.4f}/{fr["CineMap (perceptrón)"]["RMSE_macro"]:.4f} | '
+                  f'media del usuario {fr["Media de las s calificaciones del usuario"]["RMSE"]:.4f}/{fr["Media de las s calificaciones del usuario"]["RMSE_macro"]:.4f} | '
+                  f'película+sesgo {fr["Media suavizada de la película + sesgo del usuario"]["RMSE"]:.4f}/{fr["Media suavizada de la película + sesgo del usuario"]["RMSE_macro"]:.4f}')
     tabla = pd.DataFrame(filas)
+    meta = {'semilla': semilla, 'usuarios_totales': int(cuenta.size), 'minimo_calificaciones_para_ser_nuevo': int(minimo),
+            'usuarios_elegibles': int(elegibles.size), 'usuarios_nuevos': int(nuevos.size), 'usuarios_entrenamiento': n_ent,
+            'ordenes_soporte': ordenes, 'tamanos_soporte': list(map(int, tamanos)),
+            'usuarios_aptos_top5': int(aptos.size), 'usuarios_top5_muestreados_al_azar': int(usuarios_rank.size),
+            'calificaciones_por_usuario_nuevo_mediana': float(cuenta.loc[nuevos].median()),
+            'calificaciones_por_usuario_nuevo_min_max': [int(cuenta.loc[nuevos].min()), int(cuenta.loc[nuevos].max())]}
+    print('Metadatos del experimento:', meta)
     if guardar:
+        import json
         tabla.to_csv(os.path.join(CARPETA, 'arranque_frio.csv'), index=False)
-        _figura_arranque(tabla, os.path.join(CARPETA, 'arranque_frio.png'))
+        with open(os.path.join(CARPETA, 'arranque_frio_metadatos.json'), 'w', encoding='utf8') as f:
+            json.dump(meta, f, indent=2, ensure_ascii=False)
+        for o in ordenes:
+            _figura_arranque(tabla[tabla['soporte'] == o], os.path.join(CARPETA, f'arranque_frio_{o}.png'))
     return tabla
 
 

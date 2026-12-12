@@ -64,13 +64,16 @@ PACIENCIA_PMC = _env('PACIENCIA_PMC', 5, int)         # épocas sin mejorar el R
 PERFIL_SIN_FUGA = _env('PERFIL_SIN_FUGA', True, bool)  # True: el perfil de entrenamiento NO incluye la calificación que se predice
 
 # ----------------------------- Evaluación ------------------------------------
-N_PARES_PRUEBA = _env('N_PARES_PRUEBA', 20000, int)   # calificaciones ocultas evaluadas para RMSE
+N_PARES_PRUEBA = _env('N_PARES_PRUEBA', 0, int)       # calificaciones ocultas evaluadas para RMSE/MAE (0 = TODAS las ocultas; n > 0 = muestra aleatoria de n con semilla fija)
 N_USUARIOS_EVAL = _env('N_USUARIOS_EVAL', 300, int)   # usuarios evaluados en Hit Rate
 N_NEGATIVOS = _env('N_NEGATIVOS', 99, int)            # películas no vistas aleatorias por usuario
 TOP_K = _env('TOP_K', 5, int)
 MIN_VOTOS_REC = _env('MIN_VOTOS_REC', 20, int)        # votos mínimos para ser candidata
+K_BAYES = _env('K_BAYES', 20, int)                    # suavizado de la media de la película: (suma + K*media_global)/(n + K). Parámetro distinto de MIN_VOTOS_REC
 TAM_SOPORTE = [2, 5, 10, 20, 50]                      # calificaciones conocidas del usuario nuevo (experimento de arranque en frío)
 PROP_USUARIOS_NUEVOS = _env('PROP_USUARIOS_NUEVOS', 0.2, float)  # usuarios que NUNCA se ven al entrenar (arranque en frío)
+MARGEN_USUARIOS_NUEVOS = 10                           # un usuario nuevo es elegible si tiene al menos max(TAM_SOPORTE) + este margen de calificaciones
+ORDENES_SOPORTE = ['aleatorio', 'cronologico']        # cómo se eligen las s calificaciones conocidas del usuario nuevo (cronologico necesita timestamps)
 DIM_EMBEDDING = _env('DIM_EMBEDDING', 32, int)        # tamaño del embedding de la red de PyTorch (comparación con la industria)
 
 # ----------------------------- Extensión VAD ---------------------------------
@@ -78,4 +81,6 @@ SEMILLAS_VAD = [42, 43, 44]
 VAD_POTENCIA = _env('VAD_POTENCIA', 2.0, float)       # peso de cada etiqueta = relevancia ** VAD_POTENCIA
 N_SOLAPE = _env('N_SOLAPE', 150, int)
 N_BOOTSTRAP = _env('N_BOOTSTRAP', 5000, int)
+N_PERMUTACIONES = _env('N_PERMUTACIONES', 10000, int)   # inversiones de signo para el valor p de las comparaciones pareadas
 N_USUARIOS_EVAL_VAD = _env('N_USUARIOS_EVAL_VAD', 1000, int)   # usuarios del Top-5 en la extensión VAD
+N_EXTREMOS_VAD = 100                                  # tamaño de los extremos (más altas / más bajas) para comparar el VAD exacto con el completo

@@ -1,4 +1,4 @@
-# CineMap: recomendador de películas con redes neuronales clásicas
+# CineMap: recomendación de películas con un SOM, K-medias y un MLP
 
 **Español** · [English](README.en.md)
 
@@ -33,8 +33,8 @@ Paso 5: Top-5 de películas no vistas con mayor calificación estimada
 
 ## Resultados principales (protocolo v2, datos reales)
 
-Cifras del protocolo **v2** (perfil sin fuga, paro temprano, 4 modos de evaluación, arranque en frío real, ablaciones y corrección de Holm); el reporte
-PDF las detalla. Ver también [`docs/LIMITATIONS_AND_FUTURE_WORK.md`](docs/LIMITATIONS_AND_FUTURE_WORK.md).
+Cifras de la **versión final** (protocolo v2 más las correcciones de la segunda auditoría: perfil sin fuga, paro temprano, 4 modos de evaluación, arranque en frío con usuarios nunca vistos, ablaciones, pruebas pareadas con corrección de Holm y calidad del mapa). El reporte
+PDF las detalla, con todas las métricas por tabla y un resumen de las revisiones que llevaron a estos resultados. Ver también [`docs/LIMITATIONS_AND_FUTURE_WORK.md`](docs/LIMITATIONS_AND_FUTURE_WORK.md).
 
 | Modelo | RMSE (menor es mejor) | Hit Rate@5 (muestra) | NDCG@5 (catálogo) |
 |---|---|---|---|
@@ -43,22 +43,23 @@ PDF las detalla. Ver también [`docs/LIMITATIONS_AND_FUTURE_WORK.md`](docs/LIMIT
 | B+: VAD + preferencia afectiva | 0.922 ± 0.006 | 0.498 | 0.000 |
 | A+VAD (genoma + VAD) | 0.872 ± 0.004 | 0.783 | 0.013 |
 | Media del usuario / de la película | 0.945 / 0.963 | – | – |
-| Lo más popular | – | 0.968 | 0.201 |
+| Más votadas (ranking por número de calificaciones) | – | 0.968 | 0.201 |
 | Azar | 1.947 | 0.480 | 0.002 |
 
 Lectura honesta:
 
-- El perceptrón **sí mejora la predicción de calificaciones** frente a las medias (RMSE 0.877 contra 0.945, semilla 42; estable entre tres semillas y con corte temporal).
-- **No recomienda mejor que lo más popular**, y con las candidatas reales del recomendador su Hit Rate@5 (0.047) es igual al del azar (0.053): todas las películas de una neurona reciben la misma estimación y el Top-5 se decide al azar dentro de la zona. El protocolo v1 (negativas al azar) ocultaba esto.
-- En **arranque en frío** supera a la media de las calificaciones del propio usuario, pero no a una regla sencilla de «película + sesgo del usuario».
-- El VAD **no sustituye** al genoma; como entrada adicional el RMSE baja 0.014 estrellas (IC 95 %: 0.011 a 0.017; Holm p = 0.001), cambia el tono emocional de las listas y representa cada película con 3 números en lugar de 1,128. Es evidencia **preliminar** (una partición, sin estudio con personas).
+- El perceptrón **sí mejora la predicción de calificaciones** frente a las medias (RMSE 0.879 contra 0.945, semilla 42; estable entre tres semillas y con corte temporal).
+- **No recomienda mejor que las películas más votadas**, y con las candidatas reales del recomendador su Hit Rate@5 (0.047) es igual al del azar (0.053): todas las películas de una neurona reciben la misma estimación y el Top-5 se decide al azar dentro de la zona. El protocolo v1 (negativas al azar) ocultaba esto.
+- En **arranque en frío** (usuarios con al menos 60 calificaciones cuyo historial se trunca a s = 2 a 50) supera a la media de las calificaciones del propio usuario (gana en 57 % a 74 % de los usuarios), pero no a la regla sencilla «media suavizada de la película + sesgo del usuario» con ningún s (gana en solo 25 % a 37 % de los usuarios).
+- El VAD **no sustituye** al genoma; como entrada adicional el RMSE baja 0.012 estrellas por usuario (IC 95 %: 0.011 a 0.013; Holm p = 0.0007) y el Hit Rate@5 sube en los tres modos (+0.032 con el catálogo completo, p de Holm 0.0007; sigue muy por debajo de las más votadas), cambia el tono emocional de las listas y representa cada película con 3 números en lugar de 1,128. Es evidencia **preliminar** (una partición, sin estudio con personas).
 - El segmento de K-medias, como entrada, no aporta nada visible en la ablación.
+- Calidad del mapa de Kohonen: error de cuantización de 3.24 (79.6 % de la distancia al centro global) y error topográfico de 0.222 (0.900 con neuronas en posiciones al azar).
 
 ## Demo
 
 La demo ([Hugging Face Space](https://huggingface.co/spaces/chicotillox/cinemap) o `python app.py`) tiene la interfaz en inglés y ofrece dos formas de pedir recomendaciones. La principal es el estado de ánimo; el gusto es opcional, y se pueden combinar:
 
-- **Estado de ánimo (principal).** Elige palabras como *calm*, *excited* o *lonely*. Cada palabra tiene valencia, activación y dominancia en el léxico NRC VAD; se ubica el percentil medio de tus palabras en el léxico y se buscan las películas cuyo VAD (calculado con las etiquetas del genoma) esté en ese mismo percentil de la distribución de películas. Se muestra el porcentaje de coincidencia con tu ánimo.
+- **Estado de ánimo (principal).** Elige palabras como *calm*, *excited* o *lonely*. Cada palabra tiene valencia, activación y dominancia en el léxico NRC VAD; se ubica el percentil medio de tus palabras en el léxico y se buscan las películas cuyo VAD (calculado con las etiquetas del genoma) esté en ese mismo percentil de la distribución de películas. Se muestra el «Mood-match percentile»: un percentil de ranking entre las candidatas (a cuántas candidatas les gana esa película en cercanía a tu ánimo), no la probabilidad de que te guste.
 - **Gusto (opcional).** Escribe el título de una película: la lista de coincidencias se llena mientras escribes, se recorre con scroll y se agrega con un clic, con el nivel elegido (*Loved it*, 5 estrellas, o *Liked it*, 4). Para lo que **no** te gustó, recordar es difícil, así que la demo propone diez películas muy conocidas de zonas distintas del mapa y marcas las que viste y no disfrutaste.
 - **Ambas.** La puntuación combina la calificación estimada por el perceptrón y la cercanía al ánimo. Un deslizador (de *Use only taste* a *Use only mood*, con *Use taste and mood* al centro) fija el peso de cada una; solo se activa cuando hay palabras de ánimo y un perfil de gusto completo.
 
@@ -86,19 +87,20 @@ Resultados (una partición, semilla 42, 300 usuarios para el Top-5; un solo equi
 
 | Método | Entrenamiento | RMSE | Hit Rate@5 (muestra) | NDCG@5 (catálogo) | Entrenamiento (s) | Predicción (s) |
 |---|---|---|---|---|---|---|
-| CineMap (NumPy propio) | 20,000 pares | 0.877 | 0.673 | 0.002 | 37.5 | 0.012 |
-| MLP único (scikit-learn) | 20,000 pares | 0.859 | 0.817 | 0.004 | 24.2 | 0.280 |
-| SVD (Surprise) | 869,653 | **0.827** | 0.913 | 0.089 | 4.8 | 0.040 |
-| Red con embeddings (PyTorch) | 869,653 | 0.858 | 0.910 | 0.032 | 7.6 | 0.003 |
+| CineMap (NumPy propio) | 20,000 pares | 0.879 | 0.673 | 0.002 | 37.7 | 0.161 |
+| MLP único (scikit-learn) | 20,000 pares | 0.859 | 0.817 | 0.004 | 21.3 | 3.590 |
+| SVD (Surprise) | 869,653 | **0.824** | 0.913 | 0.088 | 4.5 | 0.361 |
+| Red con embeddings (PyTorch) | 869,653 | 0.854 | 0.910 | 0.032 | 7.5 | 0.026 |
 | Media del usuario | – | 0.945 | – | – | – | – |
-| Lo más popular | – | 0.963 | **0.967** | **0.201** | – | – |
-| Azar | – | 1.933 | 0.490 | 0.001 | – | – |
+| Media de la película | – | 0.957 | – | – | – | – |
+| Más votadas | – | – | **0.967** | **0.201** | – | – |
+| Azar | – | 1.938 | 0.490 | 0.001 | – | – |
 
-Comparación **controlada** (`--igualar-datos`: las mismas 20,000 calificaciones para los métodos externos): RMSE de 0.877 (CineMap), 1.190 (MLP único), 0.957 (SVD) y 1.043 (embeddings); en NDCG@5 con el catálogo, CineMap es el último (0.002 contra 0.100 de SVD). Recomendar un usuario nuevo con 10 calificaciones tarda 8 ms.
+Comparación **controlada** (`--igualar-datos`: las mismas 20,000 calificaciones para los métodos externos): RMSE de 0.879 (CineMap), 1.181 (MLP único), 0.957 (SVD) y 1.041 (embeddings); en NDCG@5 con el catálogo, CineMap es el último (0.002 contra 0.100 de SVD). Recomendar a un usuario nuevo con 10 calificaciones tarda 8.4 ms (percentil 95: 9.0 ms).
 
 Con los mismos 20,000 pares, un MLP único supera a CineMap (poco en RMSE, mucho en Top-5): el mapa y los segmentos no mejoran la precisión (su valor es
 la interpretabilidad y el manejo del usuario nuevo, que no se midió). SVD es el más preciso y rápido, pero usa 43 veces más
-calificaciones. «Lo más popular» sigue ganando en Top-5. Es una referencia, no un benchmark: una partición, una semilla y sin búsqueda de hiperparámetros.
+calificaciones. «Más votadas» sigue ganando en Top-5. Es una referencia, no un benchmark: una partición, una semilla y sin búsqueda de hiperparámetros.
 
 ## Instalación
 
@@ -124,7 +126,9 @@ Si la descarga automática falla (por ejemplo, `CERTIFICATE_VERIFY_FAILED`), eje
 
 Antes de descomprimir, el programa verifica el MD5 del zip de MovieLens (el que publica GroupLens, o el de `CINEMAP_MD5_DATOS`).
 
-Si usas los datos, cita a Harper y Konstan (2015) y a Mohammad (2025). La licencia MIT (ver [`LICENSE`](LICENSE)) cubre **solo el
+**Condiciones de uso de MovieLens** (según el README oficial de GroupLens): debe citarse el conjunto de datos; no puede redistribuirse sin permiso aparte; no puede usarse con fines comerciales o con ingresos sin permiso previo de un profesor del proyecto GroupLens Research (Universidad de Minnesota); y no puede sugerirse que la Universidad de Minnesota o GroupLens respaldan este proyecto. CineMap es un proyecto académico y no comercial, y no redistribuye los datos. Consulta los términos vigentes en <https://files.grouplens.org/datasets/movielens/ml-25m-README.html>.
+
+Si usas los datos, cita a Harper y Konstan (2015) y, por usar el genoma de etiquetas, a Vig, Sen y Riedl (2012); si usas el léxico, a Mohammad (2025). La licencia MIT (ver [`LICENSE`](LICENSE)) cubre **solo el
 código de CineMap**; **no** cubre MovieLens ni el léxico NRC VAD (ver [`NOTICE.md`](NOTICE.md)). Atribución: *NRC VAD Lexicon v2.1,
 Saif M. Mohammad, National Research Council Canada*.
 
@@ -193,8 +197,10 @@ cinemap/
 
 Lista completa, decisiones de diseño y trabajo futuro: [`docs/LIMITATIONS_AND_FUTURE_WORK.md`](docs/LIMITATIONS_AND_FUTURE_WORK.md). Lo esencial:
 
-- Las cifras de arriba son del protocolo v1; el v2 (en el código) corrige la fuga del perfil y mide con más candidatas y métricas.
-- «Lo más popular» gana en Top-5 con negativas al azar; los modos `operativo` y `catalogo` existen para no depender de ese muestreo.
+- Las cifras son del protocolo v2 (perfil sin fuga, paro temprano, cuatro modos de Top-5). Una sola partición en el pipeline principal; las repeticiones con 3 semillas no cambian la inicialización del mapa.
+- `Más votadas` gana en Top-5 con negativas al azar; los modos `operativo` y `catalogo` existen para no depender de ese muestreo. Con las candidatas reales, el Top-5 de CineMap está al nivel del azar.
+- Arranque en frío: los «usuarios nuevos» tienen ≥ 60 calificaciones en MovieLens (usuarios nuevos para el modelo, no recién registrados); el soporte se evalúa aleatorio y cronológico; el RMSE se reporta agregado y por usuario.
+- Los empates entre películas de una neurona se rompen al azar con semilla fija, también en la demo.
 - Todas las películas de una misma neurona reciben la misma estimación (costo de la interpretabilidad del mapa).
 - Los segmentos (k = 4) son operativos; `seleccion_k.csv` permite juzgar si hay estructura.
 - El VAD cubre ≈ 77 % de las etiquetas del genoma, solo en inglés; su aporte es preliminar y el mapeo ánimo→película es una heurística no validada con personas.
@@ -226,5 +232,6 @@ El autor es responsable del proyecto. Declaración completa en el reporte.
 Harper, F. M., & Konstan, J. A. (2015). The MovieLens datasets: History and context. *ACM TiiS, 5*(4), 19. ·
 Vig, J., Sen, S., & Riedl, J. (2012). The tag genome. *ACM TiiS, 2*(3), 13. ·
 Mohammad, S. M. (2025). NRC VAD Lexicon v2. arXiv:2503.23547 ·
+Mohammad, S. M. (2025). Breaking Bad: Norms for valence, arousal, and dominance for over 10k English multiword expressions. *Proceedings of IJCNLP-AACL 2025*, 1964–1988. https://doi.org/10.18653/v1/2025.ijcnlp-long.107 ·
 Koren, Y., Bell, R., & Volinsky, C. (2009). Matrix factorization techniques for recommender systems. *Computer, 42*(8). ·
 Covington, P., Adams, J., & Sargin, E. (2016). Deep neural networks for YouTube recommendations. *RecSys '16*.

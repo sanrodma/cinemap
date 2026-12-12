@@ -5,7 +5,7 @@ Created on Wed Nov 18 2026
 @author: Mario Sánchez
 
 PROYECTO FINAL IDI 2 - CineMap
-Recomendador de películas con redes neuronales clásicas sobre MovieLens 25M
+CineMap: recomendación de películas con un SOM, K-medias y un MLP, sobre MovieLens 25M
 (GroupLens, Universidad de Minnesota).
 
 Objetivo: dado un usuario (incluso uno nuevo con pocas calificaciones), estimar
@@ -18,7 +18,7 @@ Pipeline (igual que la infografía):
   Paso 4  Predicción          -> Perceptrón multicapa (descenso de gradiente propio)
   Paso 5  Recomendación       -> Top-5 de películas no vistas con mayor calificación estimada
   Validación: se ocultan 20% de las calificaciones de cada usuario; métricas RMSE y
-  Hit Rate@5, comparadas contra azar y "lo más popular".
+  Hit Rate@5, comparadas contra azar, la media de la película y las películas más votadas.
 
 Las funciones c_ini, centroides, clase (Tarea 10) y fx, forward, backward, graficar,
 perceptron_mc, decimales, pmc_prueba, test_train (Perceptrón multicapa) conservan su
@@ -44,7 +44,7 @@ from .config import (RUTA_DATOS, URL_DATOS, CARPETA_DATOS, CARPETA_SALIDA, SEMIL
                      MIN_CALIF_USUARIO, PROP_OCULTAS, ANCHO_MAPA, ALTO_MAPA, SOM_ALFA_INI,
                      SOM_MAX_EPOCAS, SOM_TOL, K_SEGMENTOS, LISTA_K, N_MUESTRAS_PMC,
                      NEURONAS_OCULTAS, ALFA_PMC, MAX_EPOCAS_PMC, E_PMC, N_PARES_PRUEBA,
-                     N_USUARIOS_EVAL, N_NEGATIVOS, TOP_K, MIN_VOTOS_REC, N_SILHOUETTE)
+                     N_USUARIOS_EVAL, N_NEGATIVOS, TOP_K, MIN_VOTOS_REC, N_SILHOUETTE, K_BAYES)
 
 INFO_SOM = {}      # último cambio y si el SOM convergió por tolerancia (lo llena entrenar_som)
 
@@ -532,6 +532,36 @@ def entrenar_som(df_peliculas, ancho: int = ANCHO_MAPA, alto: int = ALTO_MAPA,
     INFO_SOM.update({'cambio': float(cambio), 'convergio': bool(cambio <= tol)})
     return c_kohonen, epoca
 
+def calidad_som(datos, centros, ancho: int = ANCHO_MAPA, alto: int = ALTO_MAPA, n_permutaciones: int = 20, semilla: int = 0):
+    """
+    Calidad estándar de un mapa autoorganizado (además del cambio entre épocas, que solo mide convergencia):
+      error_cuantizacion        distancia euclidiana media de cada película a su neurona ganadora (BMU).
+      error_cuantizacion_rel    lo anterior dividido entre la distancia media de las películas al centro global
+                                (equivale a una sola neurona): 1 = el mapa no resume nada, cerca de 0 = resume mucho.
+      error_topografico         fracción de películas cuya 1ª y 2ª neurona más cercanas NO son vecinas en la rejilla
+                                (vecina = a lo más 1 paso en horizontal, vertical o diagonal). Menor = mejor preserva la topología.
+      error_topografico_azar    el mismo error si se colocan las mismas 64 neuronas en posiciones AL AZAR de la rejilla
+                                (promedio de n_permutaciones); sirve de referencia: un mapa ordenado debe quedar muy por debajo.
+    """
+    X = np.asarray(datos, dtype=float); C = np.asarray(centros, dtype=float)
+    d2 = np.empty((X.shape[0], C.shape[0]))
+    c2 = np.sum(C**2, axis=1)
+    for ini in range(0, X.shape[0], 2000):
+        xb = X[ini:ini+2000]
+        d2[ini:ini+2000] = np.sum(xb**2, axis=1)[:, None] - 2*xb@C.T + c2[None, :]
+    d2 = np.maximum(d2, 0)
+    orden = np.argsort(d2, axis=1)[:, :2]
+    qe = float(np.mean(np.sqrt(d2[np.arange(X.shape[0]), orden[:, 0]])))
+    d_centro = float(np.mean(np.linalg.norm(X - X.mean(axis=0), axis=1)))
+    xy = np.column_stack([np.arange(C.shape[0]) % ancho, np.arange(C.shape[0]) // ancho])
+    def _te(posicion):
+        a, b = posicion[orden[:, 0]], posicion[orden[:, 1]]
+        return float(np.mean(np.max(np.abs(a - b), axis=1) > 1))
+    rng = np.random.RandomState(semilla)
+    te_azar = float(np.mean([_te(xy[rng.permutation(C.shape[0])]) for _ in range(n_permutaciones)]))
+    return {'error_cuantizacion': qe, 'error_cuantizacion_rel': qe/d_centro, 'error_topografico': _te(xy),
+            'error_topografico_azar': te_azar}
+
 def perfil_usuarios(u, m, r, n_usr, neurona_pel, n_neuronas):
     """
     Paso 2: perfil de cada usuario sobre el mapa. Para cada neurona: promedio de sus
@@ -745,12 +775,21 @@ def _ndcg(rel_top, n_relevantes, k):
     idcg = sum(1.0/np.log2(i+2) for i in range(min(int(n_relevantes), k)))
     return dcg/idcg if idcg > 0 else 0.0
 
+def seleccionar_prueba(test, n=None, semilla=None):
+    """Calificaciones ocultas sobre las que se calculan RMSE y MAE. n = 0 (valor por defecto de N_PARES_PRUEBA) usa TODAS;
+    n > 0 usa una muestra aleatoria de n con semilla fija (solo para pruebas rápidas)."""
+    n = N_PARES_PRUEBA if n is None else n
+    semilla = SEMILLA if semilla is None else semilla
+    if not n or n >= len(test):
+        return test.copy()
+    return test.sample(n=n, random_state=semilla)
+
 def _mejores(p, k, rng):
     """Top-k por puntaje; los empates (p. ej. películas de una misma neurona) se rompen AL AZAR."""
     return np.lexsort((rng.rand(p.size), -p))[:k]
 
 def evaluar_ranking(modelo, train, test, rng, modo: str = 'muestra', n_usr_eval: int = N_USUARIOS_EVAL,
-                    top_k: int = TOP_K, extra=None, usuarios=None):
+                    top_k: int = TOP_K, extra=None, usuarios=None, registro=None):
     """
     Métricas de ranking por usuario con 4 definiciones de candidatas (ver MODOS_EVAL):
     HitRate@k, Precision@k, Recall@k, NDCG@k, más cobertura (fracción del catálogo recomendada),
@@ -758,6 +797,9 @@ def evaluar_ranking(modelo, train, test, rng, modo: str = 'muestra', n_usr_eval:
     Relevante = calificación oculta >= 4. extra: {nombre: f(u, candidatas) -> puntajes} para otros modelos
     sobre EXACTAMENTE las mismas candidatas. usuarios: lista fija de usuarios (mismos en todos los modos).
     En 'operativo' y 'catalogo' Recall@k usa como denominador TODAS las relevantes ocultas del usuario.
+    registro: dict opcional; si se pasa, se llena con el resultado POR USUARIO de cada método
+    (registro[método] = {'HitRate', 'Precision', 'Recall', 'NDCG'}: listas alineadas con los usuarios devueltos),
+    para comparaciones pareadas entre modelos evaluados sobre los mismos usuarios.
     """
     if modo not in MODOS_EVAL:
         raise ValueError(f'modo desconocido: {modo}')
@@ -775,7 +817,7 @@ def evaluar_ranking(modelo, train, test, rng, modo: str = 'muestra', n_usr_eval:
         sel = np.asarray(usuarios)
     n_usr_train = max(int(modelo.get('n_usr_train') or train['u'].nunique()), 1)   # usuarios con los que se midió la popularidad
     conteo = modelo['conteo_pel']
-    nombres = ['Perceptrón (CineMap)', 'Lo más popular', 'Azar'] + (['Mejor calificada (media bayesiana)'] if 'media_pel' in modelo else []) + list(extra)
+    nombres = ['Perceptrón (CineMap)', 'Más votadas', 'Azar'] + (['Mejor media suavizada'] if 'media_pel' in modelo else []) + list(extra)
     acum = {n: {'hit': 0, 'prec': 0.0, 'rec': 0.0, 'ndcg': 0.0, 'nov': 0.0, 'div': 0.0, 'items': set()} for n in nombres}
     ancho_max = np.hypot(ANCHO_MAPA-1, ALTO_MAPA-1)
     xy = np.column_stack([modelo['neurona_pel'] % ANCHO_MAPA, modelo['neurona_pel'] // ANCHO_MAPA]).astype(float)
@@ -806,10 +848,10 @@ def evaluar_ranking(modelo, train, test, rng, modo: str = 'muestra', n_usr_eval:
             relev = np.isin(cand, hid[rel_hid])
         X = constructor(np.full(cand.size, u), cand)
         puntajes = {'Perceptrón (CineMap)': predecir_calificacion(X, modelo['w_h'], modelo['w_o']),
-                    'Lo más popular': conteo[cand].astype(float),
+                    'Más votadas': conteo[cand].astype(float),
                     'Azar': rng.rand(cand.size)}
         if 'media_pel' in modelo:
-            puntajes['Mejor calificada (media bayesiana)'] = modelo['media_pel'][cand]
+            puntajes['Mejor media suavizada'] = modelo['media_pel'][cand]
         for nombre_extra, f_extra in extra.items():
             puntajes[nombre_extra] = np.asarray(f_extra(u, cand), dtype=float)
         for met, p in puntajes.items():
@@ -817,6 +859,10 @@ def evaluar_ranking(modelo, train, test, rng, modo: str = 'muestra', n_usr_eval:
             a = acum[met]; r_top = relev[top]
             a['hit'] += int(r_top.any()); a['prec'] += r_top.sum()/top_k
             a['rec'] += r_top.sum()/max(n_rel, 1); a['ndcg'] += _ndcg(r_top, n_rel, top_k)
+            if registro is not None:
+                rg = registro.setdefault(met, {'HitRate': [], 'Precision': [], 'Recall': [], 'NDCG': []})
+                rg['HitRate'].append(int(r_top.any())); rg['Precision'].append(r_top.sum()/top_k)
+                rg['Recall'].append(r_top.sum()/max(n_rel, 1)); rg['NDCG'].append(_ndcg(r_top, n_rel, top_k))
             items = cand[top]
             a['items'].update(items.tolist())
             a['nov'] += float(np.mean(-np.log2((conteo[items]+1)/n_usr_train)))
@@ -857,11 +903,14 @@ def figura_historial(historial, archivo):
     plt.tight_layout(); plt.savefig(archivo, dpi=150, bbox_inches='tight')
     _mostrar()
 
-def recomendar_usuario_nuevo(calif_nuevo: dict, modelo, peliculas, top: int = TOP_K):
+def recomendar_usuario_nuevo(calif_nuevo: dict, modelo, peliculas, top: int = TOP_K, rng=None):
     """
     Paso 5: recomienda a un usuario nuevo. calif_nuevo = {movieId: estrellas}.
     Calcula su perfil en el mapa, lo asigna a un segmento (K-medias), completa las zonas
     sin datos con su segmento y estima con el perceptrón las calificaciones.
+    Las películas de una misma neurona tienen la misma estimación (empate): igual que en la evaluación, los empates
+    se rompen AL AZAR (con _mejores). rng fija la semilla; por omisión RandomState(SEMILLA), así la misma entrada
+    da siempre la misma lista. No usa popularidad para desempatar (eso sería una modificación del método).
     """
     ids_pel = modelo['ids_pel']
     ids = np.array([i for i in calif_nuevo if i in set(ids_pel)])
@@ -877,7 +926,7 @@ def recomendar_usuario_nuevo(calif_nuevo: dict, modelo, peliculas, top: int = TO
     X = construir_caracteristicas(perfil_c, clases, media, np.zeros(cand.size, dtype=int), cand,
                                   modelo['neurona_pel'], modelo['k'])
     est = predecir_calificacion(X, modelo['w_h'], modelo['w_o'])
-    orden = np.argsort(-est)[:top]
+    orden = _mejores(est, top, rng if rng is not None else np.random.RandomState(SEMILLA))
     tabla = pd.DataFrame({'movieId': ids_pel[cand[orden]],
                           'titulo': peliculas.loc[ids_pel[cand[orden]], 'title'].to_numpy(),
                           'calificacion_estimada': np.round(est[orden], 2)})
@@ -976,8 +1025,13 @@ def entrenar_red(train, n_usr, neurona_pel, n_neuronas, perfil_c, clases, media,
             'rmse_ent': rmse(est_ent, p_ent), 'rmse_val': rmse(est_val, p_val), 'mae_val': mae(est_val, p_val),
             'historial': historial, 'tiempo': tiempo, 'n_entrenamiento': int(d_X.shape[0]), 'n_validacion': int(d_X_val.shape[0])}
 
-def estadisticas_peliculas(train, n_pel, k_bayes: float = MIN_VOTOS_REC):
-    """Conteo, media simple y media bayesiana (encogida hacia la media global con k_bayes votos) por película."""
+def estadisticas_peliculas(train, n_pel, k_bayes: float = K_BAYES):
+    """
+    Conteo n_i, media simple y media SUAVIZADA (bayesiana) por película:
+        media_suavizada_i = (suma de calificaciones de i + K*mu) / (n_i + K)
+    con mu = media global de entrenamiento y K = K_BAYES (20). Con pocas calificaciones se acerca a mu; con muchas, a la media simple.
+    K_BAYES es un parámetro distinto de MIN_VOTOS_REC (votos mínimos para ser candidata), aunque hoy valgan lo mismo.
+    """
     cnt = np.bincount(train['m'], minlength=n_pel)
     suma = np.bincount(train['m'], weights=train['rating'], minlength=n_pel)
     mu = float(train['rating'].mean())
@@ -1033,6 +1087,10 @@ def ejecutar(rapido: bool = False):
           f'último cambio: {INFO_SOM.get("cambio", float("nan")):.4g} (tolerancia {SOM_TOL}) | '
           f'{"convergió por tolerancia" if INFO_SOM.get("convergio") else "se detuvo por el tope de épocas"}')
 
+    cal_som = calidad_som(df_genoma, c_kohonen)
+    print('Calidad del mapa: error de cuantización {error_cuantizacion:.3f} ({error_cuantizacion_rel:.1%} de la distancia al centro global) | '
+          'error topográfico {error_topografico:.3f} (con las neuronas en posiciones al azar: {error_topografico_azar:.3f})'.format(**cal_som))
+    pd.DataFrame([cal_som]).to_csv(f'{CARPETA_SALIDA}/calidad_som.csv', index=False)
     generos = peliculas.loc[ids_pel, 'genres'].str.get_dummies('|')
     generos = generos.drop(columns=[c for c in ['(no genres listed)'] if c in generos.columns])
     graficar_mapa_peliculas(neurona_pel, generos, f'{CARPETA_SALIDA}/mapa_peliculas.png')
@@ -1076,7 +1134,8 @@ def ejecutar(rapido: bool = False):
 
     # ---------------- Validación con calificaciones ocultas ----------------
     print('===== VALIDACIÓN (20% OCULTO POR USUARIO) =====')
-    prueba = test.sample(n=min(N_PARES_PRUEBA, len(test)), random_state=SEMILLA)
+    prueba = seleccionar_prueba(test)
+    print(f'Calificaciones ocultas totales: {len(test)} | usadas para RMSE/MAE: {len(prueba)}' + (' (todas)' if len(prueba) == len(test) else ' (muestra aleatoria con semilla fija)'))
     X_prueba = construir_caracteristicas(perfil_c, clases, media, prueba['u'].to_numpy(), prueba['m'].to_numpy(),
                                          neurona_pel, K_SEGMENTOS)
     real = prueba['rating'].to_numpy()
@@ -1086,7 +1145,7 @@ def ejecutar(rapido: bool = False):
     azar = rng.choice(valores, size=real.size)
     u_p, m_p = prueba['u'].to_numpy(), prueba['m'].to_numpy()
     resultados = pd.DataFrame({
-        'Método': ['Perceptrón (CineMap)', 'Lo más popular (media de la película)', 'Media del usuario', 'Azar'],
+        'Método': ['Perceptrón (CineMap)', 'Media de la película', 'Media del usuario', 'Azar'],
         'RMSE': [rmse(real, pred), rmse(real, media_pel[m_p]), rmse(real, media[u_p]), rmse(real, azar)],
         'MAE': [mae(real, pred), mae(real, media_pel[m_p]), mae(real, media[u_p]), mae(real, azar)]})
     print(resultados.to_string(index=False))
@@ -1114,8 +1173,9 @@ def ejecutar(rapido: bool = False):
     with open(f'{CARPETA_SALIDA}/configuracion_ejecucion.json', 'w', encoding='utf8') as f:
         json.dump({'semilla': SEMILLA, 'corte': _cfg.SPLIT, 'perfil_sin_fuga': _cfg.PERFIL_SIN_FUGA,
                    'usuarios': int(n_usr), 'peliculas': int(n_pel), 'entrenamiento': int(len(train)),
-                   'prueba': int(len(test)), 'epocas_som': int(epocas_som), 'som_convergio_por_tolerancia': bool(INFO_SOM.get('convergio')),
-                   'som_ultimo_cambio': float(INFO_SOM.get('cambio', float('nan'))), 'k_segmentos': K_SEGMENTOS,
+                   'prueba': int(len(test)), 'n_prueba_rmse': int(len(prueba)), 'epocas_som': int(epocas_som), 'som_convergio_por_tolerancia': bool(INFO_SOM.get('convergio')),
+                   'som_ultimo_cambio': float(INFO_SOM.get('cambio', float('nan'))), 'calidad_som': cal_som, 'k_segmentos': K_SEGMENTOS,
+                   'n_usuarios_silhouette': N_SILHOUETTE, 'k_bayes': K_BAYES, 'min_votos_rec': MIN_VOTOS_REC,
                    'muestras_pmc': N_MUESTRAS_PMC, 'neuronas_ocultas': NEURONAS_OCULTAS, 'alfa': ALFA_PMC,
                    'paciencia': _cfg.PACIENCIA_PMC, 'epocas_pmc_ejecutadas': len(red['historial']),
                    'usuarios_evaluados_topk': int(len(usuarios_eval)), 'n_negativos': N_NEGATIVOS, 'top_k': TOP_K,
@@ -1137,7 +1197,7 @@ def ejecutar(rapido: bool = False):
 
     tiempos['total'] = time.time()-t0
     print(f'Tiempo total: {tiempos["total"]/60:.1f} min')
-    return {'modelo': modelo, 'train': train, 'test': test, 'prueba': prueba, 'peliculas': peliculas,
+    return {'calidad_som': cal_som, 'modelo': modelo, 'train': train, 'test': test, 'prueba': prueba, 'peliculas': peliculas,
             'df_genoma': df_genoma, 'generos': generos, 'resultados_rmse': resultados, 'tabla_topk': tabla_topk,
             'tablas_topk': tablas_topk, 'usuarios_eval': usuarios_eval, 'rng': rng, 'tiempos': tiempos,
             'n_usr': n_usr, 'red': red, 'seleccion_k': sel_k}

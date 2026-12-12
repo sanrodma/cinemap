@@ -1,4 +1,4 @@
-# CineMap: movie recommender with classic neural networks
+# CineMap: Movie Recommendation with a SOM, K-means, and an MLP
 
 [Español](README.md) · **English**
 
@@ -30,8 +30,8 @@ Step 5: Top-5 unseen movies with the highest estimated rating
 
 ## Main results (protocol v2, real data)
 
-Figures from protocol **v2** (leakage-free profile, early stopping, 4 evaluation modes, true cold start, ablations and Holm correction); the PDF report
-gives the details. See also [`docs/LIMITATIONS_AND_FUTURE_WORK.md`](docs/LIMITATIONS_AND_FUTURE_WORK.md).
+Figures from the **final version** (protocol v2 plus the second-audit corrections: leakage-free profile, early stopping, 4 evaluation modes, cold start with never-seen users, ablations, paired tests with Holm correction and map quality). The PDF report
+gives the details, with all metrics in each table and a summary of the reviews that led to these results. See also [`docs/LIMITATIONS_AND_FUTURE_WORK.md`](docs/LIMITATIONS_AND_FUTURE_WORK.md).
 
 | Model | RMSE (lower is better) | Hit Rate@5 (sample) | NDCG@5 (catalog) |
 |---|---|---|---|
@@ -40,22 +40,23 @@ gives the details. See also [`docs/LIMITATIONS_AND_FUTURE_WORK.md`](docs/LIMITAT
 | B+: VAD + affective preference | 0.922 ± 0.006 | 0.498 | 0.000 |
 | A+VAD (genome + VAD) | 0.872 ± 0.004 | 0.783 | 0.013 |
 | User mean / movie mean | 0.945 / 0.963 | – | – |
-| Most popular | – | 0.968 | 0.201 |
+| Most rated (ranking by number of ratings) | – | 0.968 | 0.201 |
 | Random | 1.947 | 0.480 | 0.002 |
 
 Honest reading:
 
-- The perceptron **does improve rating prediction** over the means (RMSE 0.877 versus 0.945, seed 42; stable across three seeds and with a temporal split).
-- It **does not recommend better than the most popular movies**, and with the recommender's real candidates its Hit Rate@5 (0.047) equals random (0.053): all movies in a neuron receive the same estimate and the Top-5 is decided at random within the zone. The v1 protocol (random negatives) hid this.
-- In **cold start** it beats the mean of the user's own ratings, but not a simple "movie + user bias" rule.
-- VAD **does not replace** the genome; as an extra input RMSE drops by 0.014 stars (95% CI: 0.011 to 0.017; Holm p = 0.001), it changes the emotional tone of the lists and represents each movie with 3 numbers instead of 1,128. This is **preliminary** evidence (one partition, no human study).
+- The perceptron **does improve rating prediction** over the means (RMSE 0.879 versus 0.945, seed 42; stable across three seeds and with a temporal split).
+- It **does not recommend better than the most-rated movies**, and with the recommender's real candidates its Hit Rate@5 (0.047) equals random (0.053): all movies in a neuron receive the same estimate and the Top-5 is decided at random within the zone. The v1 protocol (random negatives) hid this.
+- In **cold start** (users with at least 60 ratings whose history is truncated to s = 2 to 50) it beats the mean of the user's own ratings (winning for 57% to 74% of users), but not the simple rule "smoothed movie mean + user bias" at any s (winning for only 25% to 37% of users).
+- VAD **does not replace** the genome; as an extra input RMSE drops by 0.012 stars per user (95% CI: 0.011 to 0.013; Holm p = 0.0007) and Hit Rate@5 rises in all three modes (+0.032 with the full catalog, Holm p 0.0007; still far below the most rated), it changes the emotional tone of the lists and represents each movie with 3 numbers instead of 1,128. This is **preliminary** evidence (one partition, no human study).
 - The K-means segment, as an input, adds nothing visible in the ablation.
+- Kohonen map quality: quantization error of 3.24 (79.6% of the distance to the global center) and topographic error of 0.222 (0.900 with neurons at random positions).
 
 ## Demo
 
 The demo ([Hugging Face Space](https://huggingface.co/spaces/chicotillox/cinemap) or `python app.py`) has an English interface and offers two ways to ask for recommendations. The main one is your mood; taste is optional, and they can be combined:
 
-- **Mood (main).** Choose words such as *calm*, *excited* or *lonely*. Each word has valence, arousal and dominance in the NRC VAD lexicon; the average percentile of your words in the lexicon is located, and the app looks for movies whose VAD (computed from the genome tags) sits at that same percentile of the movie distribution. It shows a percentage of match with your mood.
+- **Mood (main).** Choose words such as *calm*, *excited* or *lonely*. Each word has valence, arousal and dominance in the NRC VAD lexicon; the average percentile of your words in the lexicon is located, and the app looks for movies whose VAD (computed from the genome tags) sits at that same percentile of the movie distribution. It shows the "Mood-match percentile": a ranking percentile among the candidates (how many candidates that movie beats in closeness to your mood), not the probability that you will like it.
 - **Taste (optional).** Type a movie title: the list of matches fills in as you type, can be scrolled, and a click adds a title with the rating you selected (*Loved it*, 5 stars, or *Liked it*, 4). Remembering what you did **not** like is hard, so the demo suggests ten well-known movies from different zones of the map and you tick the ones you have seen and did not enjoy.
 - **Both.** The score combines the rating estimated by the perceptron and the closeness to your mood. A slider (from *Use only taste* to *Use only mood*, with *Use taste and mood* in the middle) sets the weight of each; it only turns on when you have chosen mood words and completed your taste profile.
 
@@ -83,17 +84,18 @@ Results (one partition, seed 42, 300 users for the Top-5; a single machine). Com
 
 | Method | Training | RMSE | Hit Rate@5 (sample) | NDCG@5 (catalog) | Training (s) | Prediction (s) |
 |---|---|---|---|---|---|---|
-| CineMap (own NumPy) | 20,000 pairs | 0.877 | 0.673 | 0.002 | 37.5 | 0.012 |
-| Single MLP (scikit-learn) | 20,000 pairs | 0.859 | 0.817 | 0.004 | 24.2 | 0.280 |
-| SVD (Surprise) | 869,653 | **0.827** | 0.913 | 0.089 | 4.8 | 0.040 |
-| Embedding network (PyTorch) | 869,653 | 0.858 | 0.910 | 0.032 | 7.6 | 0.003 |
+| CineMap (own NumPy) | 20,000 pairs | 0.879 | 0.673 | 0.002 | 37.7 | 0.161 |
+| Single MLP (scikit-learn) | 20,000 pairs | 0.859 | 0.817 | 0.004 | 21.3 | 3.590 |
+| SVD (Surprise) | 869,653 | **0.824** | 0.913 | 0.088 | 4.5 | 0.361 |
+| Embedding network (PyTorch) | 869,653 | 0.854 | 0.910 | 0.032 | 7.5 | 0.026 |
 | User mean | – | 0.945 | – | – | – | – |
-| Most popular | – | 0.963 | **0.967** | **0.201** | – | – |
-| Random | – | 1.933 | 0.490 | 0.001 | – | – |
+| Movie mean | – | 0.957 | – | – | – | – |
+| Most rated | – | – | **0.967** | **0.201** | – | – |
+| Random | – | 1.938 | 0.490 | 0.001 | – | – |
 
-**Controlled** comparison (`--igualar-datos`: the same 20,000 ratings for the external methods): RMSE of 0.877 (CineMap), 1.190 (single MLP), 0.957 (SVD) and 1.043 (embeddings); in catalog NDCG@5 CineMap is last (0.002 versus 0.100 for SVD). Recommending to a new user with 10 ratings takes 8 ms.
+**Controlled** comparison (`--igualar-datos`: the same 20,000 ratings for the external methods): RMSE of 0.879 (CineMap), 1.181 (single MLP), 0.957 (SVD) and 1.041 (embeddings); in catalog NDCG@5 CineMap is last (0.002 versus 0.100 for SVD). Recommending to a new user with 10 ratings takes 8.4 ms (95th percentile: 9.0 ms).
 
-With the same 20,000 pairs, a single MLP beats CineMap (slightly in RMSE, clearly in Top-5): the map and segments do not improve accuracy (their value is interpretability and handling the new user, which was not measured). SVD is the most accurate and fastest, but uses 43 times more ratings. "Most popular" still wins in the Top-5. This is a reference, not a benchmark: one partition, one seed and no hyperparameter search.
+With the same 20,000 pairs, a single MLP beats CineMap (slightly in RMSE, clearly in Top-5): the map and segments do not improve accuracy (their value is interpretability and handling the new user, which was not measured). SVD is the most accurate and fastest, but uses 43 times more ratings. "Most rated" still wins in the Top-5. This is a reference, not a benchmark: one partition, one seed and no hyperparameter search.
 
 ## Installation
 
@@ -121,7 +123,9 @@ persists, download <https://files.grouplens.org/datasets/movielens/ml-25m.zip> w
 
 Before unzipping, the program verifies the MD5 of the MovieLens zip (the one GroupLens publishes, or `CINEMAP_MD5_DATOS`).
 
-If you use the data, cite Harper and Konstan (2015) and Mohammad (2025). The MIT license (see [`LICENSE`](LICENSE)) covers
+**MovieLens usage conditions** (per the official GroupLens README): the dataset must be cited; it may not be redistributed without separate permission; it may not be used for commercial or revenue-bearing purposes without prior permission from a faculty member of the GroupLens Research Project (University of Minnesota); and no endorsement by the University of Minnesota or GroupLens may be stated or implied. CineMap is an academic, non-commercial project and does not redistribute the data. Check the current terms at <https://files.grouplens.org/datasets/movielens/ml-25m-README.html>.
+
+If you use the data, cite Harper and Konstan (2015) and, because the tag genome is used, Vig, Sen and Riedl (2012); if you use the lexicon, cite Mohammad (2025). The MIT license (see [`LICENSE`](LICENSE)) covers
 **only the CineMap code**; it does **not** cover MovieLens or the NRC VAD lexicon (see [`NOTICE.md`](NOTICE.md)).
 Attribution: *NRC VAD Lexicon v2.1, Saif M. Mohammad, National Research Council Canada*.
 
@@ -191,8 +195,10 @@ cinemap/
 
 Full list, design decisions and future work: [`docs/LIMITATIONS_AND_FUTURE_WORK.md`](docs/LIMITATIONS_AND_FUTURE_WORK.md). In short:
 
-- The figures above are from protocol v1; v2 (in the code) removes the profile leakage and measures with more candidate sets and metrics.
-- "Most popular" wins in Top-5 with random negatives; the `operativo` and `catalogo` modes exist to avoid depending on that sampling.
+- The figures are from protocol v2 (leakage-free profile, early stopping, four Top-5 modes). One partition in the main pipeline; the 3-seed repetitions do not change the map's initialization.
+- `Most rated` wins in Top-5 with random negatives; the `operativo` and `catalogo` modes exist to avoid depending on that sampling. With the real candidates, CineMap's Top-5 is at the level of random.
+- Cold start: the "new users" have ≥ 60 ratings in MovieLens (new to the model, not freshly registered); support is evaluated random and chronological; RMSE is reported pooled and per user.
+- Ties between movies in the same neuron are broken at random with a fixed seed, in the demo too.
 - All movies in the same neuron get the same estimate (the price of the map's interpretability).
 - The segments (k = 4) are operational; `seleccion_k.csv` lets you judge whether there is structure.
 - VAD covers ≈ 77% of the genome tags, English only; its contribution is preliminary and the mood→movie mapping is a heuristic not validated with people.
@@ -225,5 +231,6 @@ The author is responsible for the project. Full statement in the report.
 Harper, F. M., & Konstan, J. A. (2015). The MovieLens datasets: History and context. *ACM TiiS, 5*(4), 19. ·
 Vig, J., Sen, S., & Riedl, J. (2012). The tag genome. *ACM TiiS, 2*(3), 13. ·
 Mohammad, S. M. (2025). NRC VAD Lexicon v2. arXiv:2503.23547 ·
+Mohammad, S. M. (2025). Breaking Bad: Norms for valence, arousal, and dominance for over 10k English multiword expressions. *Proceedings of IJCNLP-AACL 2025*, 1964–1988. https://doi.org/10.18653/v1/2025.ijcnlp-long.107 ·
 Koren, Y., Bell, R., & Volinsky, C. (2009). Matrix factorization techniques for recommender systems. *Computer, 42*(8). ·
 Covington, P., Adams, J., & Sargin, E. (2016). Deep neural networks for YouTube recommendations. *RecSys '16*.

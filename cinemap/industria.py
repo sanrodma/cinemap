@@ -233,10 +233,15 @@ def comparar(res, incluir=('sklearn', 'surprise', 'torch'), muestras_mlp=None, g
         f[f'Hit Rate@{cfg.TOP_K}'] = topk[clave][f'HitRate@{cfg.TOP_K}']
         f[f'Precisión@{cfg.TOP_K}'] = topk[clave][f'Precision@{cfg.TOP_K}']
     refs = res['resultados_rmse'].set_index('Método')['RMSE']
+    # Referencias. 'Media de la película' es un predictor de calificaciones (solo RMSE); 'Más votadas' es un ranking por número de
+    # calificaciones (solo Top-5). Son métodos distintos y van en filas distintas.
     for nom, clave_rmse, clave_top in [('Media del usuario', 'Media del usuario', None),
-                                       ('Lo más popular', 'Lo más popular (media de la película)', 'Lo más popular'),
+                                       ('Media de la película', 'Media de la película', None),
+                                       ('Más votadas', None, 'Más votadas'),
                                        ('Azar', 'Azar', 'Azar')]:
-        f = {'Método': nom, 'Biblioteca': 'referencia', 'RMSE': float(refs[clave_rmse])}
+        f = {'Método': nom, 'Biblioteca': 'referencia'}
+        if clave_rmse:
+            f['RMSE'] = float(refs[clave_rmse])
         if clave_top:
             f[f'Hit Rate@{cfg.TOP_K}'] = topk[clave_top][f'HitRate@{cfg.TOP_K}']
             f[f'Precisión@{cfg.TOP_K}'] = topk[clave_top][f'Precision@{cfg.TOP_K}']
