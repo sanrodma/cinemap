@@ -38,13 +38,15 @@ PDF las detalla, con todas las métricas por tabla y un resumen de las revisione
 
 | Modelo | RMSE (menor es mejor) | Hit Rate@5 (muestra) | NDCG@5 (catálogo) |
 |---|---|---|---|
-| A: genoma (CineMap) | 0.882 ± 0.005 | 0.673 | 0.004 |
+| A: genoma (CineMap) | 0.883 ± 0.005 | 0.673 | 0.004 |
 | B: VAD puro | 0.938 ± 0.004 | 0.588 | 0.003 |
-| B+: VAD + preferencia afectiva | 0.922 ± 0.006 | 0.498 | 0.000 |
-| A+VAD (genoma + VAD) | 0.872 ± 0.004 | 0.783 | 0.013 |
-| Media del usuario / de la película | 0.945 / 0.963 | – | – |
+| B+: VAD + preferencia afectiva | 0.921 ± 0.005 | 0.498 | 0.000 |
+| A+VAD (genoma + VAD) | 0.872 ± 0.002 | 0.783 | 0.013 |
+| Media del usuario / de la película | 0.945 / 0.957 | – | – |
 | Más votadas (ranking por número de calificaciones) | – | 0.968 | 0.201 |
-| Azar | 1.947 | 0.480 | 0.002 |
+| Azar | 1.943 | 0.480 | 0.002 |
+
+*Cómo leer la tabla.* Resume el experimento del VAD: tres semillas sobre la misma partición de datos (cambian la inicialización del mapa y del perceptrón y el sorteo de los usuarios de evaluación); el RMSE usa las 219,895 calificaciones ocultas, y el Hit Rate y el NDCG, 1,000 usuarios por semilla. Por eso el RMSE de A (0.883 ± 0.005) difiere ligeramente del 0.879 de la corrida principal (que es el valor de la semilla 42 de esta tabla) y del 0.877 ± 0.004 de las repeticiones del pipeline principal, que además vuelven a muestrear usuarios y partición. El RMSE mide la predicción de calificaciones y el Hit Rate y el NDCG miden la calidad de la recomendación; las dos cosas no coinciden.
 
 Lectura honesta:
 
@@ -210,8 +212,8 @@ Lista completa, decisiones de diseño y trabajo futuro: [`docs/LIMITATIONS_AND_F
 
 **Autor:** Mario A. Sánchez Rodríguez ([GitHub](https://github.com/sanrodma) · [Hugging Face](https://huggingface.co/chicotillox)).
 
-**Contribuciones del autor:** diseño de la arquitectura (Kohonen + K-medias + perceptrón multicapa), código, análisis y redacción de
-esta versión; ejecución de los experimentos y revisión de todos los resultados.
+**Contribuciones del autor:** dirección del proyecto, decisiones de diseño (Kohonen + K-medias + perceptrón multicapa), ejecución de
+todos los experimentos, revisión y verificación de los resultados, y decisión sobre qué recomendaciones de revisión adoptar.
 
 **Agradecimientos:** a Adrián Franco Tovar, por proponer la predicción con MovieLens y la incorporación del léxico VAD,
 y a Pablo Keiji Teramoto Estrada, por plantear verificar si el genoma y el VAD son complementarios y no solo compararlos.
@@ -224,6 +226,9 @@ Ambos participaron en la versión del proyecto sin perceptrón, que no forma par
 | Funciones base del curso (`c_ini`, `centroides`, `clase`, `fx`, `forward`, `backward`, `perceptron_mc`, `test_train`) | Del curso IDI2 (Tarea 10 y perceptrón multicapa), con modificaciones marcadas en el código |
 | Pipeline CineMap, extensión VAD, comparación con la industria, demo web, validación v2, pruebas y CI | Desarrollados con asistencia sustancial de IA; el autor definió los objetivos, los revisó y ejecutó |
 | Reporte y README | Redactados con asistencia de IA; el autor revisó el contenido |
+| Revisión técnica y académica independiente | ChatGPT (OpenAI), como herramienta aparte de Claude: metodología estadística, matemáticas, consistencia de la implementación, interpretación, licencias, atribución y redacción |
+
+ChatGPT **no ejecutó los experimentos ni generó cifras**; solo emitió observaciones. El autor verificó de forma independiente cada hallazgo y decidió cuáles recomendaciones adoptar.
 
 El autor es responsable del proyecto. Declaración completa en el reporte.
 

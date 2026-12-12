@@ -435,6 +435,40 @@ def figura_animo(animo):
 # ----------------------------------------------------------------------------------------------
 # Interfaz
 # ----------------------------------------------------------------------------------------------
+ESTILO_GUIAS = '''<style>
+#guia-uso, #guia-resultados {border-left: 5px solid var(--color-accent, #f97316); border-radius: var(--radius-lg, 8px);
+    background: var(--background-fill-secondary, transparent);}
+#guia-uso > button, #guia-resultados > button, #guia-uso .label-wrap, #guia-resultados .label-wrap {font-weight: 600; font-size: 1.05em}
+</style>'''
+
+GUIA_USO = f'''**Two ways to use CineMap (you can also combine them):**
+**by mood** (pick a few words) or **by taste** (tell it some movies you have seen). The fastest try: tick one or two mood words and press **Recommend**.
+
+1. **Mood (optional).** In step 1, tick one or more words that describe how you feel. The app looks for movies with a similar emotional tone.
+2. **Taste (optional).** In step 2, first choose the rating for the next movie ("Loved it" or "Liked it"), then type at least 2 letters of a title and **click a title in the matches table** to add it. It appears under *Your picks* (untick it to remove it).
+   You need at least {MIN_CALIFICADAS} movies with **two different ratings** (some "Loved it" and some "Liked it"), or tick movies you did not like in part C. {RECOMENDADAS} or more movies give better results.
+3. **Did not like (optional).** In part C, tick well-known movies you have seen and did not enjoy.
+4. **Mix of mood and taste.** The slider turns on only when you have chosen mood words **and** completed your taste. Left = only taste, right = only mood.
+5. **Press Recommend.** The button turns on when you are ready. If it is gray, read the ⚠️ message above it: it says what is missing.
+6. **Read the results** that appear below the button (a **How to read your results** guide appears right above them).
+
+*The app does not save your choices; they are only used to compute your five recommendations.*'''
+
+GUIA_RESULTADOS = '''**1. The table (Top-5).**
+- **Estimated rating:** the stars (about 1 to 5) that the model predicts you would give the movie, based on your taste. It is an estimate, not a promise.
+- **Mood-match percentile:** how close the movie's emotional tone is to your mood. 90 means it is closer than 90% of the candidate movies. It is a ranking, **not** the probability that you will like it.
+- **Map zone:** the dominant genre of the group of similar movies the film belongs to (see the map below).
+- The **Mode** line says what was used (taste, mood or both). **Taste segment** is the group of users with similar tastes (1 of 4) that the app matched you with; it fills in the map zones where you gave no information.
+
+**2. The movie map (left).** The SOM (Kohonen map) arranges all the movies on an 8×8 grid so that **similar movies (by their tag genome) are in the same or neighboring squares**. Each color is the dominant genre of the square; gray squares have no movies. The label **#n** marks where recommended movie *n* lives.
+
+**3. Your profile (right).** The same grid painted with *your* taste: **red** squares are zones you like **more than your own average**, **blue** squares are zones you like less, and **white** squares are neutral or have no information. Recommendations tend to favor zones you like more, but they also depend on each movie's estimated rating. This panel appears only when you gave taste information.
+
+**4. The mood plot.** Each gray dot is a candidate movie placed by its emotional tone: **horizontal = valence** (negative to positive), **vertical = arousal** (calm to excited); 0 is the average movie. The **gold star** is your mood, built from your words. The numbered **red dots** are the recommended movies: **the closer to the star, the better the mood match**. (The model also uses dominance, which a 2-D plot cannot show.)
+
+*These are heuristics from an academic project: the mapping from mood to movies has not been validated with users, so treat the results as suggestions to explore.*'''
+
+
 def construir_app():
     import gradio as gr
     paquete = cargar_o_entrenar()
@@ -512,13 +546,16 @@ def construir_app():
         fig_m = figura_mapas(paquete, r['perfil'], r['neuronas'])
         fig_a = figura_animo(r['animo']) if r['animo'] is not None else None
         return ('\n\n'.join(lineas), gr.update(value=r['tabla'], visible=True), gr.update(value=fig_m, visible=True),
-                gr.update(value=fig_a, visible=fig_a is not None))
+                gr.update(value=fig_a, visible=fig_a is not None), gr.update(visible=True))
 
     with gr.Blocks(title='CineMap') as app:
         gr.Markdown('# CineMap: Movie Recommendation with a SOM, K-means, and an MLP\n'
                     'Kohonen map + K-means + multilayer perceptron, written in NumPy, on MovieLens 25M. '
                     + ('Tell it how you feel today and, optionally, which movies you like, and get five recommendations.'
                        if hay_animo else 'Tell it which movies you like and get five recommendations.'))
+        gr.HTML(ESTILO_GUIAS)
+        with gr.Accordion('👋 New here? Quick guide: how to use CineMap in 1 minute', open=False, elem_id='guia-uso'):
+            gr.Markdown(GUIA_USO)
         picks = gr.State({})
         no_gusto = gr.State([])
         if hay_animo:
@@ -566,6 +603,9 @@ def construir_app():
                                       else 'Add movies you liked to get recommendations.'))
         boton = gr.Button('Recommend', variant='primary', interactive=False)
         resumen = gr.Markdown()
+        with gr.Accordion('📖 How to read your results (table, movie map, profile and mood plot)', open=False,
+                          visible=False, elem_id='guia-resultados') as guia_res:
+            gr.Markdown(GUIA_RESULTADOS)
         tabla = gr.Dataframe(label='Top-5 recommended', interactive=False, wrap=True, visible=False)
         mapas = gr.Plot(label='Where your profile falls on the movie map', show_label=False, visible=False)
         fig_animo = gr.Plot(label='Mood', show_label=False, visible=False)
@@ -581,7 +621,7 @@ def construir_app():
         otras.click(otras_sugerencias, [picks, no_gusto], sugeridas)
         limpiar_btn.click(limpiar, None, [picks, no_gusto, lista, sugeridas, coincidencias, buscador, info_busqueda]).then(**revisar)
         animos.input(**revisar)
-        boton.click(accion, [picks, no_gusto, animos, peso], [resumen, tabla, mapas, fig_animo])
+        boton.click(accion, [picks, no_gusto, animos, peso], [resumen, tabla, mapas, fig_animo, guia_res])
         gr.Markdown('Academic project (ITESO, Master\'s in Data Science). The goal is not to beat industrial systems, '
                     'but to show what each classic method contributes; see the report and the comparison in the '
                     '[GitHub repository](https://github.com/sanrodma/cinemap). '

@@ -1,10 +1,44 @@
 cff-version: 1.2.0
-message: "Si usas este software, cítalo como se indica."
-title: "CineMap: recomendador de películas con mapa de Kohonen, K-medias y perceptrón multicapa"
+message: "If you use this software, please cite it using the metadata provided below."
+
+title: "CineMap: Movie Recommendation with Kohonen SOM, K-means, and MLP"
 type: software
+version: 1.0.0
+
 authors:
   - family-names: "Sánchez Rodríguez"
     given-names: "Mario A."
-date-released: 2026-12-05
+
+abstract: >-
+  CineMap is a movie recommendation system developed from scratch in Python
+  and NumPy, integrating Kohonen Self-Organizing Maps (SOM), K-means clustering,
+  and a Multilayer Perceptron (MLP). Using the MovieLens 25M dataset, the
+  project investigates the complementary contribution of the NRC
+  Valence-Arousal-Dominance (VAD) affective lexicon to the MovieLens Tag Genome
+  representation. It includes algorithm implementations, automated tests,
+  statistical evaluation, cold-start experiments, comparisons with established
+  recommendation approaches, and an interactive Gradio demonstration. The
+  research examines both rating prediction and Top-N recommendation
+  performance, documenting methodological limitations and opportunities for
+  future development.
+
+keywords:
+  - Machine Learning
+  - Recommender Systems
+  - Movie Recommendation
+  - MovieLens 25M
+  - Self-Organizing Maps
+  - Kohonen SOM
+  - K-means Clustering
+  - Multilayer Perceptron
+  - Neural Networks
+  - NRC VAD Lexicon
+  - Affective Computing
+  - Cold-Start Recommendation
+  - Recommendation Evaluation
+  - Python
+
+date-released: "2026-12-12"
 license: MIT
+
 repository-code: "https://github.com/sanrodma/cinemap"

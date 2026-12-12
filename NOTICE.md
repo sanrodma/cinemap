@@ -15,3 +15,7 @@ resources, which are neither included nor redistributed here; each user obtains 
 servidor para no volver a descargarlos; no los ofrece para descargar ni los muestra completos. *The demo downloads both resources at start-up and
 keeps a working copy on its own server's ephemeral disk; it does not offer them for download or display them in full.*
 Si tienes dudas de que ese uso encaje con los términos del NRC, escribe al autor del léxico. *If in doubt whether this use fits the NRC terms, ask the lexicon's author.*
+
+**Sin derechos comerciales / No commercial rights.** La licencia MIT **no concede** ningún derecho de uso comercial sobre MovieLens ni sobre el léxico NRC VAD; esos usos requieren permiso de GroupLens y del NRC, respectivamente. *The MIT license grants **no** commercial-use rights over MovieLens or the NRC VAD lexicon; such use requires permission from GroupLens and the NRC, respectively.*
+
+**Código de terceros / Third-party code.** Las funciones base del curso IDI2 (`c_ini`, `centroides`, `clase`, `fx`, `forward`, `backward`, `perceptron_mc`, `test_train`) provienen del material del curso, con modificaciones marcadas en el código; no hay otro código de terceros copiado (las bibliotecas se instalan por separado con sus propias licencias). *The IDI2 course base functions listed above come from course material, with modifications marked in the code; no other third-party code is copied (libraries are installed separately under their own licenses).*

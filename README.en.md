@@ -35,13 +35,15 @@ gives the details, with all metrics in each table and a summary of the reviews t
 
 | Model | RMSE (lower is better) | Hit Rate@5 (sample) | NDCG@5 (catalog) |
 |---|---|---|---|
-| A: genome (CineMap) | 0.882 ± 0.005 | 0.673 | 0.004 |
+| A: genome (CineMap) | 0.883 ± 0.005 | 0.673 | 0.004 |
 | B: VAD only | 0.938 ± 0.004 | 0.588 | 0.003 |
-| B+: VAD + affective preference | 0.922 ± 0.006 | 0.498 | 0.000 |
-| A+VAD (genome + VAD) | 0.872 ± 0.004 | 0.783 | 0.013 |
-| User mean / movie mean | 0.945 / 0.963 | – | – |
+| B+: VAD + affective preference | 0.921 ± 0.005 | 0.498 | 0.000 |
+| A+VAD (genome + VAD) | 0.872 ± 0.002 | 0.783 | 0.013 |
+| User mean / movie mean | 0.945 / 0.957 | – | – |
 | Most rated (ranking by number of ratings) | – | 0.968 | 0.201 |
-| Random | 1.947 | 0.480 | 0.002 |
+| Random | 1.943 | 0.480 | 0.002 |
+
+*How to read the table.* It summarizes the VAD experiment: three seeds over the same data partition (the initialization of the map and of the perceptron and the draw of the evaluation users change); RMSE uses the 219,895 hidden ratings, and Hit Rate and NDCG use 1,000 users per seed. That is why A's RMSE (0.883 ± 0.005) differs slightly from the 0.879 of the main run (which is the seed-42 value in this table) and from the 0.877 ± 0.004 of the main pipeline's repetitions, which also resample users and the partition. RMSE measures rating prediction while Hit Rate and NDCG measure recommendation quality; the two do not coincide.
 
 Honest reading:
 
@@ -208,8 +210,8 @@ Full list, design decisions and future work: [`docs/LIMITATIONS_AND_FUTURE_WORK.
 
 **Author:** Mario A. Sánchez Rodríguez ([GitHub](https://github.com/sanrodma) · [Hugging Face](https://huggingface.co/chicotillox)).
 
-**Author contributions:** architecture design (Kohonen + K-means + multilayer perceptron), code, analysis and writing of this
-version; running the experiments and reviewing every result.
+**Author contributions:** project direction, design decisions (Kohonen + K-means + multilayer perceptron), running all the
+experiments, reviewing and verifying the results, and deciding which review recommendations to adopt.
 
 **Acknowledgments:** to Adrián Franco Tovar, for proposing rating prediction with MovieLens and the use of the VAD
 lexicon, and to Pablo Keiji Teramoto Estrada, for proposing to check whether the genome and VAD are complementary rather
@@ -223,6 +225,9 @@ this repository.
 | Course base functions (`c_ini`, `centroides`, `clase`, `fx`, `forward`, `backward`, `perceptron_mc`, `test_train`) | From the IDI2 course (Task 10 and multilayer perceptron), with modifications marked in the code |
 | CineMap pipeline, VAD extension, industry comparison, web demo, v2 validation, tests and CI | Developed with substantial AI assistance; the author set the goals, reviewed and ran them |
 | Report and README | Written with AI assistance; the author reviewed the content |
+| Independent technical and academic review | ChatGPT (OpenAI), a tool separate from Claude: statistical methodology, mathematics, implementation consistency, interpretation, licensing, attribution and writing |
+
+ChatGPT **did not run the experiments or generate any figures**; it only produced review comments. The author independently verified each finding and chose which recommendations to adopt.
 
 The author is responsible for the project. Full statement in the report.
 
